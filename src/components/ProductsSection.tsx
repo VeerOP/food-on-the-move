@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Sparkles, Flame, Cookie, UtensilsCrossed } from "lucide-react";
 import { CATALOG, CatalogProduct } from "@/lib/catalog";
+import { useProducts } from "@/lib/products";
 import { ProductCardSnackible } from "@/components/ProductCardSnackible";
 
 type TabId = "bestsellers" | "puffs" | "cookies_sticks" | "all";
@@ -19,9 +20,25 @@ export function ProductsSection() {
   const sectionRef = useRef(null);
   const isInView = useInView(sectionRef, { once: true, margin: "-100px" });
   const [activeTab, setActiveTab] = useState<TabId>("bestsellers");
+  const { products } = useProducts();
 
   // Filter products for homepage showcase
-  const allList = Object.values(CATALOG).filter((p) => !p.isHamper && p.slug !== "fomo-steel-bottle");
+  const allList: CatalogProduct[] = products.length > 0
+    ? products
+        .filter((p) => !p.is_hamper && p.slug !== "fomo-steel-bottle")
+        .map((p) => ({
+          slug: p.slug,
+          name: p.name,
+          tagline: p.tagline,
+          image: p.image || (p.images && p.images[0]) || "",
+          price: p.price,
+          category: p.category as any,
+          moq: p.moq,
+          isHamper: p.is_hamper,
+          isSoldOut: p.is_sold_out || p.available_stock <= 0,
+          stock: p.available_stock,
+        }))
+    : Object.values(CATALOG).filter((p) => !p.isHamper && p.slug !== "fomo-steel-bottle");
 
   const getFilteredList = (): CatalogProduct[] => {
     switch (activeTab) {

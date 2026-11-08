@@ -429,6 +429,67 @@ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.orders;
   EXCEPTION WHEN duplicate_object THEN NULL;
   END;
+  BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.products;
+  EXCEPTION WHEN duplicate_object THEN NULL;
+  END;
 END $$;
+
+
+-- =========================================================
+-- 10. Dynamic Products Table (SKUs Management)
+-- Allows Admin to add, edit, or remove SKUs with custom images,
+-- pricing, ingredients, features, stock, and descriptions
+-- =========================================================
+CREATE TABLE IF NOT EXISTS public.products (
+  id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  tagline TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  price NUMERIC(10,2) NOT NULL DEFAULT 60.00,
+  category TEXT NOT NULL DEFAULT 'puffs',
+  main_image TEXT NOT NULL DEFAULT '',
+  images JSONB NOT NULL DEFAULT '[]'::jsonb,
+  initial_stock INTEGER NOT NULL DEFAULT 50,
+  sold_stock INTEGER NOT NULL DEFAULT 0,
+  moq INTEGER DEFAULT 1,
+  is_hamper BOOLEAN NOT NULL DEFAULT false,
+  is_sold_out BOOLEAN NOT NULL DEFAULT false,
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  is_custom BOOLEAN NOT NULL DEFAULT true,
+  main_ingredients JSONB NOT NULL DEFAULT '[]'::jsonb,
+  full_ingredients TEXT NOT NULL DEFAULT '',
+  features JSONB NOT NULL DEFAULT '[]'::jsonb,
+  nutrition_facts JSONB NOT NULL DEFAULT '[]'::jsonb,
+  benefits JSONB NOT NULL DEFAULT '[]'::jsonb,
+  net_weight TEXT DEFAULT '',
+  shelf_life TEXT DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Enable RLS
+ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
+
+-- Allow public / anon / authenticated to view products
+DROP POLICY IF EXISTS "Public can view products" ON public.products;
+CREATE POLICY "Public can view products" ON public.products
+  FOR SELECT USING (true);
+
+-- Allow anon and authenticated to manage products
+DROP POLICY IF EXISTS "Anyone can insert products" ON public.products;
+CREATE POLICY "Anyone can insert products" ON public.products
+  FOR INSERT WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Anyone can update products" ON public.products;
+CREATE POLICY "Anyone can update products" ON public.products
+  FOR UPDATE USING (true);
+
+DROP POLICY IF EXISTS "Anyone can delete products" ON public.products;
+CREATE POLICY "Anyone can delete products" ON public.products
+  FOR DELETE USING (true);
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.products TO anon, authenticated, service_role;
 
 

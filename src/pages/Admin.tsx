@@ -47,8 +47,10 @@ import { format } from "date-fns";
 import { ADMIN_ORDER_STATUSES, STATUS_LABEL, STATUS_STYLE, OrderStatus } from "@/lib/orderStatus";
 import { CATALOG, CatalogProduct } from "@/lib/catalog";
 import { useInventory, updateProductStock } from "@/lib/inventory";
+import { useProducts, Product } from "@/lib/products";
 import { useCoupons, Coupon } from "@/lib/coupons";
 import { ManagePicturesModal } from "@/components/ManagePicturesModal";
+import { SkuModal } from "@/components/SkuModal";
 import {
   Dialog,
   DialogContent,
@@ -109,6 +111,21 @@ export default function AdminPage() {
   const [inventoryStatus, setInventoryStatus] = useState<"all" | "in_stock" | "low_stock" | "sold_out">("all");
   const [isRefreshingInventory, setIsRefreshingInventory] = useState(false);
   const [selectedProductForImages, setSelectedProductForImages] = useState<CatalogProduct | null>(null);
+
+  // Dynamic Products Hook & SKU Management
+  const {
+    products: dynamicProducts,
+    loading: productsLoading,
+    refresh: refreshProducts,
+    addProduct,
+    updateProduct,
+    deleteProduct,
+  } = useProducts();
+
+  const [isSkuModalOpen, setIsSkuModalOpen] = useState(false);
+  const [selectedProductForSkuModal, setSelectedProductForSkuModal] = useState<Product | null>(null);
+  const [deletingSkuProduct, setDeletingSkuProduct] = useState<Product | null>(null);
+  const [isDeletingSku, setIsDeletingSku] = useState(false);
 
   // Coupons State & Hook
   const {
@@ -257,14 +274,29 @@ export default function AdminPage() {
   const getProductStock = (slug: string) => {
     const inv = inventory[slug];
     const cat = CATALOG[slug];
-    const initial = inv?.initial ?? (typeof cat?.stock === "number" ? cat.stock : cat?.isSoldOut ? 0 : 50);
-    const sold = inv?.sold ?? 0;
-    const available = inv ? inv.available : Math.max(0, initial - sold);
-    const isOut = inv ? inv.available <= 0 : !!cat?.isSoldOut;
+    const dyn = dynamicProducts.find((p) => p.slug === slug);
+    const initial = inv?.initial ?? (dyn?.initial_stock ?? (typeof cat?.stock === "number" ? cat.stock : cat?.isSoldOut ? 0 : 50));
+    const sold = inv?.sold ?? (dyn?.sold_stock ?? 0);
+    const available = inv ? inv.available : (dyn ? dyn.available_stock : Math.max(0, initial - sold));
+    const isOut = inv ? inv.available <= 0 : (dyn ? dyn.available_stock <= 0 : !!cat?.isSoldOut);
     return { initial, sold, available, isOut };
   };
 
-  const allProducts = Object.values(CATALOG);
+  const allProducts = dynamicProducts.length > 0
+    ? dynamicProducts.map((p) => ({
+        slug: p.slug,
+        name: p.name,
+        tagline: p.tagline,
+        image: p.image || (p.images && p.images[0]) || "",
+        price: p.price,
+        category: (p.category as any) || "puffs",
+        moq: p.moq,
+        isHamper: Boolean(p.is_hamper),
+        isSoldOut: Boolean(p.is_sold_out || p.available_stock <= 0),
+        stock: p.available_stock,
+        raw: p,
+      }))
+    : Object.values(CATALOG).map((p) => ({ ...p, raw: null as Product | null }));
 
   // Inventory Summary Stats
   const totalProductsCount = allProducts.length;
@@ -298,10 +330,91 @@ export default function AdminPage() {
     return true;
   });
 
+  // SKU Management Handlers
+  const handleOpenAddSkuModal = () => {
+    setSelectedProductForSkuModal(null);
+    setIsSkuModalOpen(true);
+  };
+
+  const handleOpenEditSkuModal = (product: any) => {
+    const fullProd = dynamicProducts.find((p) => p.slug === product.slug) || {
+      slug: product.slug,
+      name: product.name,
+      tagline: product.tagline || "",
+      description: "",
+      price: getMRP(product.slug) || product.price || 60,
+      category: product.category,
+      image: (getMainImage ? getMainImage(product.slug) : null) || product.image,
+      images: (getImages ? getImages(product.slug) : null) || (product.image ? [product.image] : []),
+      initial_stock: getProductStock(product.slug).initial,
+      sold_stock: getProductStock(product.slug).sold,
+      available_stock: getProductStock(product.slug).available,
+      moq: product.moq || 1,
+      is_hamper: Boolean(product.isHamper),
+      is_sold_out: getProductStock(product.slug).isOut,
+      is_active: true,
+      main_ingredients: [],
+      full_ingredients: "",
+      features: [],
+      nutrition_facts: [],
+      benefits: [],
+    };
+    setSelectedProductForSkuModal(fullProd as Product);
+    setIsSkuModalOpen(true);
+  };
+
+  const handleSaveSku = async (data: Partial<Product>, isEdit: boolean): Promise<boolean> => {
+    try {
+      if (isEdit && data.slug) {
+        const res = await updateProduct(data.slug, data);
+        if (res.success) {
+          toast.success(`SKU "${data.name || data.slug}" updated successfully!`);
+          await refreshInventory();
+          return true;
+        } else {
+          toast.error(res.error || "Failed to update SKU");
+          return false;
+        }
+      } else {
+        const res = await addProduct(data as any);
+        if (res.success) {
+          toast.success(`New SKU "${data.name}" added to catalog & stock!`);
+          await refreshInventory();
+          return true;
+        } else {
+          toast.error(res.error || "Failed to add SKU");
+          return false;
+        }
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "An unexpected error occurred while saving SKU");
+      return false;
+    }
+  };
+
+  const handleConfirmDeleteSku = async () => {
+    if (!deletingSkuProduct) return;
+    setIsDeletingSku(true);
+    try {
+      const res = await deleteProduct(deletingSkuProduct.slug);
+      if (res.success) {
+        toast.success(`SKU "${deletingSkuProduct.name}" removed from catalog & store.`);
+        setDeletingSkuProduct(null);
+        await refreshInventory();
+      } else {
+        toast.error(res.error || "Failed to delete SKU");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to delete SKU");
+    } finally {
+      setIsDeletingSku(false);
+    }
+  };
+
   // Handle saving new available stock to Supabase
   const handleSaveStock = async (slug: string, targetAvailable: number, resetSold = false) => {
     setSavingSlug(slug);
-    const prod = CATALOG[slug];
+    const prod = CATALOG[slug] || dynamicProducts.find((p) => p.slug === slug);
     const newStock = Math.max(0, targetAvailable);
 
     const res = await updateProductStock(slug, newStock, { resetSold });
@@ -337,7 +450,7 @@ export default function AdminPage() {
 
   const handleSaveMRP = async (slug: string, targetMRP: number) => {
     setSavingMrpSlug(slug);
-    const prod = CATALOG[slug];
+    const prod = CATALOG[slug] || dynamicProducts.find((p) => p.slug === slug);
     const newPrice = Math.max(1, Math.round(targetMRP));
 
     const res = await updateMRP(slug, newPrice);
@@ -356,8 +469,8 @@ export default function AdminPage() {
 
   const handleRefreshInventory = async () => {
     setIsRefreshingInventory(true);
-    await refreshInventory();
-    toast.success("Stock details refreshed from Supabase");
+    await Promise.all([refreshInventory(), refreshProducts()]);
+    toast.success("Stock & SKU details refreshed from Supabase");
     setIsRefreshingInventory(false);
   };
 
@@ -911,6 +1024,14 @@ export default function AdminPage() {
                     <RefreshCw className={cn("w-4 h-4 text-primary", isRefreshingInventory && "animate-spin")} />
                     <span className="hidden sm:inline">Refresh</span>
                   </Button>
+
+                  <Button
+                    onClick={handleOpenAddSkuModal}
+                    className="rounded-xl shrink-0 gap-2 bg-primary text-primary-foreground font-bold shadow-md shadow-primary/20 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add New SKU</span>
+                  </Button>
                 </div>
               </div>
             </div>
@@ -920,7 +1041,14 @@ export default function AdminPage() {
               <div className="bg-card border border-border/50 rounded-2xl p-12 text-center text-muted-foreground">
                 <Boxes className="w-12 h-12 mx-auto mb-3 opacity-40 text-primary" />
                 <p className="font-semibold text-foreground">No matching products found</p>
-                <p className="text-xs mt-1">Try resetting the search query or category filters.</p>
+                <p className="text-xs mt-1">Try resetting the search query or category filters, or add a new SKU.</p>
+                <Button
+                  onClick={handleOpenAddSkuModal}
+                  className="mt-4 rounded-xl gap-2 font-bold cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add First SKU</span>
+                </Button>
               </div>
             ) : (
               <div className="space-y-4">
@@ -1039,6 +1167,35 @@ export default function AdminPage() {
                                   Save MRP
                                 </Button>
                               )}
+
+                               {/* Edit SKU Details */}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleOpenEditSkuModal(product)}
+                                className="h-7 px-2.5 rounded-lg text-xs font-semibold border-border/80 hover:bg-primary/10 hover:text-primary shadow-xs cursor-pointer gap-1.5"
+                                title="Edit SKU details (name, ingredients, pricing, features)"
+                              >
+                                <Edit2 className="w-3.5 h-3.5 text-primary" />
+                                <span>Edit SKU</span>
+                              </Button>
+
+                              {/* Delete SKU */}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() =>
+                                  setDeletingSkuProduct(
+                                    dynamicProducts.find((p) => p.slug === product.slug) || (product.raw || (product as any))
+                                  )
+                                }
+                                className="h-7 px-2 rounded-lg text-xs font-semibold border-destructive/30 text-destructive hover:bg-destructive/10 shadow-xs cursor-pointer"
+                                title="Delete this SKU"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </Button>
 
                               <span className="text-muted-foreground/60">•</span>
                               <span className="text-muted-foreground font-mono text-[11px]">slug: {product.slug}</span>
@@ -2048,6 +2205,50 @@ export default function AdminPage() {
             >
               {isDeletingCoupon && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
               Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* SKU Add / Edit Comprehensive Modal */}
+      <SkuModal
+        isOpen={isSkuModalOpen}
+        onClose={() => setIsSkuModalOpen(false)}
+        product={selectedProductForSkuModal}
+        onSave={handleSaveSku}
+      />
+
+      {/* Delete SKU Confirm Modal */}
+      <Dialog open={!!deletingSkuProduct} onOpenChange={(open) => !open && setDeletingSkuProduct(null)}>
+        <DialogContent className="max-w-md bg-card border-border rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="font-display text-xl text-destructive flex items-center gap-2">
+              <Trash2 className="w-5 h-5" /> Delete SKU
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground space-y-2 pt-2">
+              <p>
+                Are you sure you want to permanently delete the SKU{" "}
+                <strong className="text-foreground">{deletingSkuProduct?.name}</strong> (
+                <span className="font-mono text-foreground">{deletingSkuProduct?.slug}</span>)?
+              </p>
+              <p className="text-destructive/90 font-medium">
+                This will remove the product from the store catalog, stock inventory, and visitor purchase pages.
+              </p>
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="gap-2 sm:gap-0 mt-3">
+            <Button variant="outline" onClick={() => setDeletingSkuProduct(null)} className="rounded-xl">
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleConfirmDeleteSku}
+              disabled={isDeletingSku}
+              className="rounded-xl font-bold gap-1.5"
+            >
+              {isDeletingSku && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+              Delete SKU
             </Button>
           </DialogFooter>
         </DialogContent>

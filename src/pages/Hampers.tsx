@@ -10,6 +10,7 @@ import { useCart } from "@/hooks/use-cart";
 import { useAuth } from "@/hooks/use-auth";
 import { useInventory } from "@/lib/inventory";
 import { CATALOG, CatalogProduct } from "@/lib/catalog";
+import { useProducts } from "@/lib/products";
 import { CartCounter } from "@/components/CartCounter";
 
 export default function HampersPage() {
@@ -17,9 +18,25 @@ export default function HampersPage() {
   const { addToCart } = useCart();
   const { isSoldOut, getMRP, getMainImage } = useInventory();
   const navigate = useNavigate();
+  const { products } = useProducts();
 
   // Get only hampers from catalog
-  const hampers = Object.values(CATALOG).filter((p) => p.isHamper);
+  const hampers = products.length > 0
+    ? products
+        .filter((p) => p.is_hamper)
+        .map((p) => ({
+          slug: p.slug,
+          name: p.name,
+          tagline: p.tagline,
+          image: p.image || (p.images && p.images[0]) || "",
+          price: p.price,
+          category: p.category as any,
+          moq: p.moq,
+          isHamper: true,
+          isSoldOut: p.is_sold_out || p.available_stock <= 0,
+          stock: p.available_stock,
+        }))
+    : Object.values(CATALOG).filter((p) => p.isHamper);
 
   // Maintain local quantity state for each hamper, pre-filled to their MOQ
   const [quantities, setQuantities] = useState<Record<string, number>>(() => {

@@ -10,6 +10,7 @@ import { useProductStats } from "@/lib/reviews";
 import { useCart } from "@/hooks/use-cart";
 import { useInventory } from "@/lib/inventory";
 import { CATALOG } from "@/lib/catalog";
+import { getProductDetails, useProducts } from "@/lib/products";
 import { cn } from "@/lib/utils";
 import { CartCounter } from "@/components/CartCounter";
 import {
@@ -360,33 +361,75 @@ const productsData: Record<string, any> = {
 
 export default function ProductDetail() {
   const { slug } = useParams<{ slug: string }>();
-  const catalogEntry = slug ? CATALOG[slug] : null;
-  const product = slug 
-    ? (productsData[slug] || (catalogEntry ? {
-        id: catalogEntry.slug,
-        name: catalogEntry.name,
-        tagline: catalogEntry.tagline,
-        description: `Delicious ${catalogEntry.name} prepared with premium ingredients by Food On The Move.`,
-        images: [catalogEntry.image],
-        color: "from-amber-600/40 to-yellow-600/30",
-        accentColor: "text-amber-400",
-        features: [
-          { icon: Leaf, text: "100% Vegetarian" },
-          { icon: Heart, text: "No Preservatives" },
-          { icon: Zap, text: "Premium Quality" },
-          { icon: Award, text: "Made with Love" },
-        ],
-        mainIngredients: ["Wholesome Ingredients", "Pure Ghee / Oil", "Natural Flavors"],
-        fullIngredients: "Made with high quality selected ingredients, natural spices & flavors.",
-        nutritionFacts: [
-          { nutrient: "Quality", per100g: "100% Premium", dailyValue: "-" },
-          { nutrient: "Preservatives", per100g: "Zero Preservatives", dailyValue: "-" },
-        ],
-        benefits: ["100% Vegetarian", "No Preservatives", "Made with Love"],
-        lifestyleImage: null,
-        lifestyleCaption: "",
-      } : null)) 
-    : null;
+  const { products } = useProducts();
+  const dynamicProduct = slug ? (products.find((p) => p.slug === slug) || getProductDetails(slug)) : null;
+
+  const catalogEntry = (slug ? CATALOG[slug] : null) || (dynamicProduct ? {
+    slug: dynamicProduct.slug,
+    name: dynamicProduct.name,
+    tagline: dynamicProduct.tagline,
+    image: dynamicProduct.image || (dynamicProduct.images && dynamicProduct.images[0]) || "",
+    price: dynamicProduct.price,
+    category: dynamicProduct.category as any,
+    moq: dynamicProduct.moq,
+    isHamper: dynamicProduct.is_hamper,
+    isSoldOut: dynamicProduct.is_sold_out || dynamicProduct.available_stock <= 0,
+    stock: dynamicProduct.available_stock,
+  } : null);
+
+  const staticData = slug ? productsData[slug] : null;
+
+  const product = dynamicProduct
+    ? {
+        id: dynamicProduct.slug,
+        name: dynamicProduct.name,
+        tagline: dynamicProduct.tagline,
+        description:
+          dynamicProduct.description ||
+          staticData?.description ||
+          `Delicious ${dynamicProduct.name} prepared with premium ingredients by Food On The Move.`,
+        images:
+          dynamicProduct.images && dynamicProduct.images.length > 0
+            ? dynamicProduct.images
+            : dynamicProduct.image
+            ? [dynamicProduct.image]
+            : staticData?.images || [],
+        color: staticData?.color || "from-amber-600/40 to-yellow-600/30",
+        accentColor: staticData?.accentColor || "text-amber-400",
+        features:
+          dynamicProduct.features && dynamicProduct.features.length > 0
+            ? dynamicProduct.features.map((f: string) => ({ icon: Leaf, text: f }))
+            : staticData?.features || [
+                { icon: Leaf, text: "100% Vegetarian" },
+                { icon: Heart, text: "No Preservatives" },
+                { icon: Zap, text: "Premium Quality" },
+                { icon: Award, text: "Made with Love" },
+              ],
+        mainIngredients:
+          dynamicProduct.main_ingredients && dynamicProduct.main_ingredients.length > 0
+            ? dynamicProduct.main_ingredients
+            : staticData?.mainIngredients || ["Wholesome Ingredients", "Pure Ghee / Oil", "Natural Flavors"],
+        fullIngredients:
+          dynamicProduct.full_ingredients ||
+          staticData?.fullIngredients ||
+          "Made with high quality selected ingredients, natural spices & flavors.",
+        nutritionFacts:
+          dynamicProduct.nutrition_facts && dynamicProduct.nutrition_facts.length > 0
+            ? dynamicProduct.nutrition_facts
+            : staticData?.nutritionFacts || [
+                { nutrient: "Quality", per100g: "100% Premium", dailyValue: "-" },
+                { nutrient: "Preservatives", per100g: "Zero Preservatives", dailyValue: "-" },
+              ],
+        benefits:
+          dynamicProduct.benefits && dynamicProduct.benefits.length > 0
+            ? dynamicProduct.benefits
+            : staticData?.benefits || ["100% Vegetarian", "No Preservatives", "Made with Love"],
+        netWeight: dynamicProduct.net_weight,
+        shelfLife: dynamicProduct.shelf_life,
+        lifestyleImage: staticData?.lifestyleImage || null,
+        lifestyleCaption: staticData?.lifestyleCaption || "",
+      }
+    : staticData;
   const { addToCart, getItemQuantity } = useCart();
   const { isSoldOut, getMRP, getImages } = useInventory();
   const navigate = useNavigate();

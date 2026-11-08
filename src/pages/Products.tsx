@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 import { CATALOG, ProductCategory } from "@/lib/catalog";
+import { useProducts } from "@/lib/products";
 import { Sparkles, ArrowLeft } from "lucide-react";
 import { ProductCardSnackible } from "@/components/ProductCardSnackible";
 
@@ -24,7 +25,22 @@ export default function Products() {
     window.scrollTo({ top: 0, behavior: "instant" });
   }, []);
 
-  const allProductsList = Object.values(CATALOG);
+  const { products } = useProducts();
+
+  const allProductsList = products.length > 0
+    ? products.map((p) => ({
+        slug: p.slug,
+        name: p.name,
+        tagline: p.tagline,
+        image: p.image || (p.images && p.images[0]) || "",
+        price: p.price,
+        category: p.category as ProductCategory,
+        moq: p.moq,
+        isHamper: p.is_hamper,
+        isSoldOut: p.is_sold_out || p.available_stock <= 0,
+        stock: p.available_stock,
+      }))
+    : Object.values(CATALOG);
 
   const filteredProducts = selectedCategory === "all" 
     ? allProductsList 
