@@ -51,6 +51,61 @@ function notifyListeners() {
   listeners.forEach((fn) => fn(cachedInventory));
 }
 
+export function syncInventoryEntry(
+  slug: string,
+  entry: {
+    initial_stock?: number;
+    sold_stock?: number;
+    price_inr?: number | null;
+    images?: string[] | null;
+  }
+) {
+  const existing = cachedInventory[slug];
+  const initial = entry.initial_stock !== undefined ? Math.max(0, entry.initial_stock) : (existing?.initial ?? 50);
+  const sold = entry.sold_stock !== undefined ? Math.max(0, entry.sold_stock) : (existing?.sold ?? 0);
+  const available = Math.max(0, initial - sold);
+  const price_inr = entry.price_inr !== undefined ? entry.price_inr : (existing?.price_inr ?? null);
+  const images = entry.images !== undefined ? entry.images : (existing?.images ?? null);
+
+  cachedInventory = {
+    ...cachedInventory,
+    [slug]: {
+      initial,
+      sold,
+      available,
+      price_inr,
+      images,
+    },
+  };
+  notifyListeners();
+}
+
+export function removeInventoryEntry(slug: string) {
+  if (slug in cachedInventory) {
+    const next = { ...cachedInventory };
+    delete next[slug];
+    cachedInventory = next;
+    notifyListeners();
+  }
+}
+
+async function syncFieldsToProductsTable(
+  slug: string,
+  fields: Record<string, any>
+) {
+  try {
+    await supabase
+      .from("products" as any)
+      .update({ ...fields, updated_at: new Date().toISOString() })
+      .eq("slug", slug);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("fomo_products_sync_requested"));
+    }
+  } catch (err) {
+    console.warn("Could not mirror inventory update to products table:", err);
+  }
+}
+
 // Register dynamic price provider with catalog.ts
 registerDynamicPriceGetter((slug: string) => {
   const custom = cachedInventory[slug]?.price_inr;
@@ -305,6 +360,10 @@ export async function updateProductImages(
       },
     };
     notifyListeners();
+    await syncFieldsToProductsTable(slug, {
+      images,
+      ...(images.length > 0 ? { main_image: images[0] } : {}),
+    });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Failed to update pictures" };
@@ -355,6 +414,11 @@ export async function updateProductStock(
       },
     };
     notifyListeners();
+    await syncFieldsToProductsTable(slug, {
+      initial_stock: newInitial,
+      sold_stock: currentSold,
+      is_sold_out: newAvailableStock <= 0,
+    });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Failed to update stock" };
@@ -402,6 +466,9 @@ export async function updateProductMRP(
       },
     };
     notifyListeners();
+    await syncFieldsToProductsTable(slug, {
+      price: validMRP,
+    });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Failed to update MRP" };
@@ -453,6 +520,11 @@ export async function setProductStockDirect(
       },
     };
     notifyListeners();
+    await syncFieldsToProductsTable(slug, {
+      initial_stock: validInitial,
+      sold_stock: validSold,
+      is_sold_out: available <= 0,
+    });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Failed to update stock" };

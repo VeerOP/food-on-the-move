@@ -26,6 +26,10 @@ export type AddOptions = {
   variant?: Variant;
   packItems?: string[];
   qty?: number;
+  priceOverride?: number;
+  nameOverride?: string;
+  imageOverride?: string | null;
+  moqOverride?: number;
 };
 
 type CartCtx = {
@@ -387,39 +391,61 @@ export function CartProvider({ children }: { children: ReactNode }) {
   };
 
   const addToCart = async (slug: string, opts: AddOptions = {}) => {
-    const variant: Variant = opts.variant ?? "single";
+    const isCustomHamper = slug === "custom-hamper";
     const product = CATALOG[slug];
-    if (!product) return;
+    if (!product && !isCustomHamper) return;
 
-    if (isSoldOut(slug)) {
-      toast.error(`Sorry, ${product.name} is currently sold out.`);
+    if (!isCustomHamper && isSoldOut(slug)) {
+      toast.error(`Sorry, ${product?.name ?? slug} is currently sold out.`);
       return;
     }
 
-    const available = getAvailableStock(slug);
+    const available = isCustomHamper ? Infinity : getAvailableStock(slug);
 
     // Apply MOQ constraint
     let qty = opts.qty ?? 1;
-    if (product.moq && qty < product.moq) {
-      qty = product.moq;
+    const minQty = opts.moqOverride ?? product?.moq;
+    if (minQty && qty < minQty) {
+      qty = minQty;
     }
 
-    const price = variantPrice(variant, slug);
+    const packItems = Array.isArray(opts.packItems) ? opts.packItems : [];
+    const baseVariant: Variant = opts.variant ?? (isCustomHamper ? "custom" : "single");
+    const price = opts.priceOverride !== undefined ? opts.priceOverride : variantPrice(baseVariant, slug);
+    const productName = opts.nameOverride || product?.name || "Custom Gift Hamper";
+    const mainImg = opts.imageOverride !== undefined
+      ? opts.imageOverride
+      : (getProductMainImage(slug) || product?.image || null);
 
-    // Merge same-variant single items
-    const existing = items.find((i) => i.product_slug === slug && i.variant === variant && i.price_inr === price);
-    const currentQtyInCart = existing ? existing.quantity : 0;
+    // Merge only if same slug, variant, price, AND identical pack_items
+    const packKey = JSON.stringify(packItems);
+    const existingSamePack = items.find(
+      (i) =>
+        i.product_slug === slug &&
+        i.variant === baseVariant &&
+        i.price_inr === price &&
+        JSON.stringify(i.pack_items || []) === packKey
+    );
+
+    // If same slug+variant already exists in cart with DIFFERENT pack_items or price, assign a unique variant key
+    let variant: Variant = baseVariant;
+    if (
+      !existingSamePack &&
+      items.some((i) => i.product_slug === slug && i.variant === baseVariant)
+    ) {
+      variant = `${baseVariant}_${Date.now().toString(36)}`;
+    }
+
+    const currentQtyInCart = existingSamePack ? existingSamePack.quantity : 0;
 
     if (currentQtyInCart + qty > available) {
-      toast.error(`Sorry, only ${available} ${available === 1 ? "unit is" : "units are"} available for ${product.name}.`);
+      toast.error(`Sorry, only ${available} ${available === 1 ? "unit is" : "units are"} available for ${productName}.`);
       return;
     }
 
-    const mainImg = getProductMainImage(slug) || product.image;
-
-    if (existing) {
-      await updateQty(existing.id, existing.quantity + qty);
-      showPopup({ ...product, image: mainImg }, price, qty);
+    if (existingSamePack) {
+      await updateQty(existingSamePack.id, existingSamePack.quantity + qty);
+      showPopup({ slug, name: productName, image: mainImg }, price, qty);
       return;
     }
 
@@ -427,12 +453,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const { data, error } = await supabase.from("cart_items").insert({
         user_id: user.id,
         product_slug: slug,
-        product_name: product.name,
+        product_name: productName,
         product_image: mainImg,
         price_inr: price,
         quantity: qty,
         variant,
-        pack_items: [],
+        pack_items: packItems,
       }).select("id").single();
 
       if (error) {
@@ -443,31 +469,31 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const newItem: CartItem = {
         id: data?.id ?? `cart-${Date.now()}`,
         product_slug: slug,
-        product_name: product.name,
+        product_name: productName,
         product_image: mainImg,
         price_inr: price,
         quantity: qty,
         variant,
-        pack_items: [],
+        pack_items: packItems,
       };
 
       updateItems((prev) => [...prev, newItem]);
-      showPopup({ ...product, image: mainImg }, price, qty);
+      showPopup({ slug, name: productName, image: mainImg }, price, qty);
     } else {
       // Guest mode: save immediately to local storage
       const newItem: CartItem = {
         id: `guest-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
         product_slug: slug,
-        product_name: product.name,
+        product_name: productName,
         product_image: mainImg,
         price_inr: price,
         quantity: qty,
         variant,
-        pack_items: [],
+        pack_items: packItems,
       };
 
       updateItems((prev) => [...prev, newItem]);
-      showPopup({ ...product, image: mainImg }, price, qty);
+      showPopup({ slug, name: productName, image: mainImg }, price, qty);
     }
   };
 
@@ -481,7 +507,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     if (!item) return;
     const product = CATALOG[item.product_slug];
 
-    const available = getAvailableStock(item.product_slug);
+    const available = item.product_slug === "custom-hamper" ? Infinity : getAvailableStock(item.product_slug);
     if (qty > item.quantity && qty > available) {
       toast.error(`Sorry, only ${available} ${available === 1 ? "unit is" : "units are"} available for ${product?.name ?? "this product"}.`);
       return;

@@ -1,13 +1,15 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
-import { Star, ShoppingCart, Tag } from "lucide-react";
+import { Star, ShoppingCart, Tag, Gift } from "lucide-react";
 import { CatalogProduct } from "@/lib/catalog";
 import { useInventory } from "@/lib/inventory";
 import { useCart } from "@/hooks/use-cart";
 import { CartCounter } from "@/components/CartCounter";
 import { Button } from "@/components/ui/button";
 import { useProductStats } from "@/lib/reviews";
+import { useHamperDraft } from "@/lib/hamperDraft";
+import { toast } from "sonner";
 
 interface ProductCardSnackibleProps {
   product: CatalogProduct;
@@ -23,6 +25,7 @@ export function ProductCardSnackible({
   const navigate = useNavigate();
   const { addToCart, getItemQuantity } = useCart();
   const { isSoldOut, getMRP, getMainImage } = useInventory();
+  const { draft: hamperDraft, addItem: addToHamperDraft } = useHamperDraft();
   const [isAdding, setIsAdding] = useState(false);
   const stats = useProductStats(product.slug);
 
@@ -30,6 +33,21 @@ export function ProductCardSnackible({
   const currentPrice = getMRP ? getMRP(product.slug) : product.price;
   const currentQtyInCart = getItemQuantity(product.slug, "single");
   const displayImage = (getMainImage ? getMainImage(product.slug) : null) || product.image;
+  const isHamperItem = Boolean(product.isHamper || product.category === "hampers");
+  const qtyInHamper = hamperDraft[product.slug] || 0;
+
+  const handleAddToHamper = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (soldOut || isHamperItem) return;
+    addToHamperDraft(product.slug, 1);
+    toast.success(`Added "${product.name}" to your Custom Hamper!`, {
+      action: {
+        label: "View Hamper",
+        onClick: () => navigate("/hampers"),
+      },
+    });
+  };
 
   const handleAddToCart = async (e: React.MouseEvent) => {
     e.preventDefault();
@@ -131,7 +149,7 @@ export function ProductCardSnackible({
       </Link>
 
       {/* Bottom Action: ADD TO CART or Yellow CartCounter Stepper */}
-      <div className="p-3 sm:p-4 pt-0">
+      <div className="p-3 sm:p-4 pt-0 space-y-2">
         {soldOut ? (
           <Button
             disabled
@@ -156,6 +174,19 @@ export function ProductCardSnackible({
           >
             <ShoppingCart className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             {isAdding ? "Adding..." : "ADD TO CART"}
+          </Button>
+        )}
+
+        {!soldOut && !isHamperItem && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleAddToHamper}
+            className="w-full h-8 rounded-xl text-[11px] font-semibold border-primary/30 text-primary hover:bg-primary/10 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Gift className="w-3 h-3" />
+            {qtyInHamper > 0 ? `In Hamper (×${qtyInHamper}) · +1` : "+ Add to Hamper"}
           </Button>
         )}
       </div>

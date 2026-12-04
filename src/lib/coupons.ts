@@ -402,13 +402,261 @@ export function validateCoupon(
   };
 }
 
+export type CouponRedemption = {
+  id: string;
+  coupon_code: string;
+  order_id: string;
+  user_id: string | null;
+  account_name: string;
+  account_email: string;
+  customer_name: string;
+  customer_phone: string;
+  delivery_address: string;
+  pincode: string | null;
+  discount_inr: number;
+  subtotal_inr: number;
+  total_inr: number;
+  order_status: string;
+  redeemed_at: string;
+  items: {
+    product_name: string;
+    quantity: number;
+    line_total_inr: number;
+    variant?: string;
+    pack_items?: string[];
+  }[];
+};
+
+const LOCAL_REDEMPTIONS_KEY = "fomo_coupon_redemptions_v1";
+
+function loadLocalRedemptions(): CouponRedemption[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(LOCAL_REDEMPTIONS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalRedemption(entry: CouponRedemption) {
+  if (typeof window === "undefined") return;
+  try {
+    const current = loadLocalRedemptions();
+    const deduped = [
+      entry,
+      ...current.filter(
+        (r) =>
+          !(
+            r.order_id === entry.order_id &&
+            r.coupon_code.toUpperCase() === entry.coupon_code.toUpperCase()
+          )
+      ),
+    ].slice(0, 200);
+    localStorage.setItem(LOCAL_REDEMPTIONS_KEY, JSON.stringify(deduped));
+  } catch (e) {
+    console.warn("Failed to save local coupon redemption:", e);
+  }
+}
+
+export async function fetchCouponRedemptions(): Promise<CouponRedemption[]> {
+  const resultMap = new Map<string, CouponRedemption>();
+
+  // 1. Authoritative source: paid/confirmed orders with coupon_code + user profiles
+  try {
+    const { data: ordersData, error: ordersErr } = await supabase
+      .from("orders")
+      .select(
+        "id, user_id, coupon_code, discount_inr, subtotal_inr, total_inr, status, customer_name, customer_phone, customer_email, delivery_address, pincode, created_at, order_items(product_name, quantity, line_total_inr, variant, pack_items)"
+      )
+      .not("coupon_code", "is", null)
+      .neq("status", "pending_payment")
+      .order("created_at", { ascending: false });
+
+    if (!ordersErr && Array.isArray(ordersData)) {
+      const userIds = Array.from(
+        new Set(ordersData.map((o: any) => o.user_id).filter(Boolean))
+      );
+
+      const profileMap = new Map<string, { display_name?: string | null; email?: string | null }>();
+      if (userIds.length > 0) {
+        try {
+          const { data: profilesData } = await supabase
+            .from("profiles")
+            .select("id, display_name, email")
+            .in("id", userIds);
+          if (Array.isArray(profilesData)) {
+            profilesData.forEach((p: any) => {
+              profileMap.set(p.id, { display_name: p.display_name, email: p.email });
+            });
+          }
+        } catch (profileErr) {
+          console.warn("Failed to fetch profiles for coupon redemptions:", profileErr);
+        }
+      }
+
+      ordersData.forEach((o: any) => {
+        const code = String(o.coupon_code || "").trim().toUpperCase();
+        if (!code) return;
+        const prof = o.user_id ? profileMap.get(o.user_id) : undefined;
+        const accountEmail = prof?.email || o.customer_email || "";
+        const accountName =
+          (prof?.display_name && prof.display_name !== accountEmail ? prof.display_name : null) ||
+          o.customer_name ||
+          (accountEmail ? accountEmail.split("@")[0] : "Customer");
+
+        const key = `${code}:${o.id}`;
+        resultMap.set(key, {
+          id: o.id,
+          coupon_code: code,
+          order_id: o.id,
+          user_id: o.user_id || null,
+          account_name: accountName,
+          account_email: accountEmail,
+          customer_name: o.customer_name || accountName,
+          customer_phone: o.customer_phone || "",
+          delivery_address: o.delivery_address || "",
+          pincode: o.pincode || null,
+          discount_inr: Number(o.discount_inr || 0),
+          subtotal_inr: Number(o.subtotal_inr || 0),
+          total_inr: Number(o.total_inr || 0),
+          order_status: o.status || "paid",
+          redeemed_at: o.created_at,
+          items: Array.isArray(o.order_items)
+            ? o.order_items.map((it: any) => ({
+                product_name: it.product_name,
+                quantity: Number(it.quantity || 1),
+                line_total_inr: Number(it.line_total_inr || 0),
+                variant: it.variant,
+                pack_items: Array.isArray(it.pack_items) ? it.pack_items : [],
+              }))
+            : [],
+        });
+      });
+    }
+  } catch (err) {
+    console.warn("Failed to load coupon redemptions from orders:", err);
+  }
+
+  // 2. Also merge optional coupon_redemptions table if it exists
+  try {
+    const { data: redemptionsData, error: redErr } = await supabase
+      .from("coupon_redemptions" as any)
+      .select("*")
+      .order("redeemed_at", { ascending: false });
+
+    if (!redErr && Array.isArray(redemptionsData)) {
+      redemptionsData.forEach((r: any) => {
+        const code = String(r.coupon_code || "").trim().toUpperCase();
+        if (!code) return;
+        const key = `${code}:${r.order_id || r.id}`;
+        if (!resultMap.has(key)) {
+          resultMap.set(key, {
+            id: String(r.id),
+            coupon_code: code,
+            order_id: String(r.order_id || r.id),
+            user_id: r.user_id || null,
+            account_name: r.account_name || r.customer_name || "Customer",
+            account_email: r.account_email || "",
+            customer_name: r.customer_name || r.account_name || "Customer",
+            customer_phone: r.customer_phone || "",
+            delivery_address: r.delivery_address || "",
+            pincode: r.pincode || null,
+            discount_inr: Number(r.discount_inr || 0),
+            subtotal_inr: Number(r.subtotal_inr || 0),
+            total_inr: Number(r.total_inr || 0),
+            order_status: r.order_status || "paid",
+            redeemed_at: r.redeemed_at || r.created_at,
+            items: Array.isArray(r.items) ? r.items : [],
+          });
+        }
+      });
+    }
+  } catch (redErr) {
+    console.warn("coupon_redemptions table lookup skipped:", redErr);
+  }
+
+  // 3. Merge local fallback cache
+  loadLocalRedemptions().forEach((local) => {
+    const code = (local.coupon_code || "").trim().toUpperCase();
+    const key = `${code}:${local.order_id || local.id}`;
+    if (!resultMap.has(key)) {
+      resultMap.set(key, { ...local, coupon_code: code });
+    }
+  });
+
+  return Array.from(resultMap.values()).sort(
+    (a, b) => new Date(b.redeemed_at).getTime() - new Date(a.redeemed_at).getTime()
+  );
+}
+
 /**
  * Decrement coupon availability & increment usage count when an order is paid.
  * Uses atomic PostgreSQL stored procedure first to prevent race conditions across concurrent customer payments.
  */
-export async function redeemCoupon(code: string): Promise<{ success: boolean; availableLeft?: number; error?: string }> {
+export async function redeemCoupon(
+  code: string,
+  metadata?: {
+    orderId?: string;
+    userId?: string | null;
+    accountName?: string;
+    accountEmail?: string;
+    customerName?: string;
+    customerPhone?: string;
+    deliveryAddress?: string;
+    pincode?: string | null;
+    discountInr?: number;
+    subtotalInr?: number;
+    totalInr?: number;
+    items?: CouponRedemption["items"];
+  }
+): Promise<{ success: boolean; availableLeft?: number; error?: string }> {
   const norm = (code || "").trim().toUpperCase();
   if (!norm) return { success: false, error: "No coupon code provided" };
+
+  const recordRedemptionMetadata = async () => {
+    if (!metadata) return;
+    const entry: CouponRedemption = {
+      id: metadata.orderId || `red-${Date.now()}`,
+      coupon_code: norm,
+      order_id: metadata.orderId || `ord-${Date.now()}`,
+      user_id: metadata.userId || null,
+      account_name: metadata.accountName || metadata.customerName || "Customer",
+      account_email: metadata.accountEmail || "",
+      customer_name: metadata.customerName || metadata.accountName || "Customer",
+      customer_phone: metadata.customerPhone || "",
+      delivery_address: metadata.deliveryAddress || "",
+      pincode: metadata.pincode || null,
+      discount_inr: Number(metadata.discountInr || 0),
+      subtotal_inr: Number(metadata.subtotalInr || 0),
+      total_inr: Number(metadata.totalInr || 0),
+      order_status: "paid",
+      redeemed_at: new Date().toISOString(),
+      items: metadata.items || [],
+    };
+    saveLocalRedemption(entry);
+    try {
+      await supabase.from("coupon_redemptions" as any).insert({
+        coupon_code: entry.coupon_code,
+        order_id: metadata.orderId || null,
+        user_id: entry.user_id,
+        account_name: entry.account_name,
+        account_email: entry.account_email,
+        customer_name: entry.customer_name,
+        customer_phone: entry.customer_phone,
+        delivery_address: entry.delivery_address,
+        pincode: entry.pincode,
+        discount_inr: entry.discount_inr,
+        subtotal_inr: entry.subtotal_inr,
+        total_inr: entry.total_inr,
+        order_status: "paid",
+        redeemed_at: entry.redeemed_at,
+      });
+    } catch (redErr) {
+    console.warn("coupon_redemptions table lookup skipped:", redErr);
+  }
+  };
 
   // 1. Try atomic PostgreSQL RPC function first (concurrency safe)
   try {
@@ -424,6 +672,7 @@ export async function redeemCoupon(code: string): Promise<{ success: boolean; av
             : c
         );
         saveLocalCoupons(cachedCoupons);
+        await recordRedemptionMetadata();
         notifyListeners();
         return { success: true, availableLeft: nextAvailable };
       } else if (typed.error) {
@@ -465,6 +714,7 @@ export async function redeemCoupon(code: string): Promise<{ success: boolean; av
       : c
   );
   saveLocalCoupons(cachedCoupons);
+  await recordRedemptionMetadata();
   notifyListeners();
 
   return { success: true, availableLeft: newAvailable };

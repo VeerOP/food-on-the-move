@@ -6,6 +6,7 @@ export interface ProductReview {
   product_slug: string;
   user_id?: string | null;
   user_name: string;
+  user_username?: string;
   rating: number; // 1 to 5
   title?: string;
   comment: string;
@@ -79,15 +80,24 @@ export async function submitProductReview(reviewData: {
   product_slug: string;
   user_id?: string | null;
   user_name: string;
+  user_username?: string;
   rating: number;
   title?: string;
   comment: string;
 }): Promise<ProductReview> {
+  const cleanName = reviewData.user_name.trim() || reviewData.user_username?.trim() || "Snacker";
+  const cleanUsername = (
+    reviewData.user_username?.trim() ||
+    cleanName.toLowerCase().replace(/[^a-z0-9._-]+/g, "") ||
+    "snacker"
+  ).replace(/^@+/, "");
+
   const newReview: ProductReview = {
     id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `review_${Date.now()}`,
     product_slug: reviewData.product_slug,
     user_id: reviewData.user_id || null,
-    user_name: reviewData.user_name.trim() || "Anonymous Snacker",
+    user_name: cleanName,
+    user_username: cleanUsername,
     rating: Math.max(1, Math.min(5, Math.round(reviewData.rating))),
     title: reviewData.title?.trim() || "",
     comment: reviewData.comment.trim(),
@@ -187,6 +197,7 @@ export function useProductReviews(productSlug?: string) {
 
   const postReview = async (data: {
     user_name: string;
+    user_username?: string;
     rating: number;
     title?: string;
     comment: string;

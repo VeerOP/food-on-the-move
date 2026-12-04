@@ -42,18 +42,27 @@ export function ProductsSection() {
 
   const getFilteredList = (): CatalogProduct[] => {
     switch (activeTab) {
-      case "bestsellers":
-        // Featured top puffs & cookies
-        return [
-          CATALOG["woh-corn-thi"],
-          CATALOG["yeh-jowaari-hai-deewani"],
-          CATALOG["quinoa-se-quinoa-tak"],
-          CATALOG["hum-saath-saath-hai"],
-          CATALOG["double-chocolate-cookies"],
-          CATALOG["almond-sticks"],
-          CATALOG["jowaar-jaggery-cookies"],
-          CATALOG["chocochips-sticks"],
-        ].filter(Boolean) as CatalogProduct[];
+      case "bestsellers": {
+        const bestsellerSlugs = [
+          "woh-corn-thi",
+          "yeh-jowaari-hai-deewani",
+          "quinoa-se-quinoa-tak",
+          "hum-saath-saath-hai",
+          "double-chocolate-cookies",
+          "almond-sticks",
+          "jowaar-jaggery-cookies",
+          "chocochips-sticks",
+        ];
+        const bySlug = new Map(allList.map((p) => [p.slug, p]));
+        const featured = bestsellerSlugs
+          .map((s) => bySlug.get(s) || CATALOG[s])
+          .filter(Boolean) as CatalogProduct[];
+        // Also append any custom-added products at the end or show in All Snacks
+        const customExtras = allList.filter(
+          (p) => !bestsellerSlugs.includes(p.slug) && !["millet-baklava", "kunafa", "vanilla-chocolate-cookies", "coffee-walnut-cookies", "multigrain-jaggery-cookies", "bajra-jaggery-cookies", "nachni-jaggery-cookies", "oats-sticks"].includes(p.slug)
+        );
+        return [...featured, ...customExtras];
+      }
       case "puffs":
         return allList.filter((p) => p.category === "puffs");
       case "cookies_sticks":

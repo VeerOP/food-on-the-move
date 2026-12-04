@@ -520,7 +520,16 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
                   {/* Category */}
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-foreground">Category</label>
-                    <Select value={category} onValueChange={(v) => setCategory(v as ProductCategory)}>
+                    <Select
+                      value={category}
+                      onValueChange={(v) => {
+                        const cat = v as ProductCategory;
+                        setCategory(cat);
+                        if (cat === "hampers") {
+                          setIsHamper(true);
+                        }
+                      }}
+                    >
                       <SelectTrigger className="bg-background rounded-xl">
                         <SelectValue placeholder="Category" />
                       </SelectTrigger>
@@ -566,6 +575,14 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
                       className="bg-background rounded-xl font-mono"
                       required
                     />
+                    {isEdit && product && (
+                      <p className="text-[10px] text-muted-foreground">
+                        Sold: {product.sold_stock || 0} · Available:{" "}
+                        <span className="font-semibold text-foreground">
+                          {Math.max(0, (Number(initialStock) || 0) - (product.sold_stock || 0))}
+                        </span>
+                      </p>
+                    )}
                   </div>
                 </div>
 

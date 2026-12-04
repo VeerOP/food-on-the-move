@@ -232,9 +232,9 @@ export const CATALOG: Record<string, CatalogProduct> = {
 export const getProduct = (slug: string) => CATALOG[slug];
 
 // ---------- Variants ----------
-export type Variant = "single" | "po3" | "po5" | "free";
+export type Variant = "single" | "po3" | "po5" | "free" | (string & {});
 
-export const VARIANT_META: Record<Variant, { label: string; short: string; count: number; price: number }> = {
+export const VARIANT_META: Record<string, { label: string; short: string; count: number; price: number }> = {
   single: { label: "Single", short: "×1", count: 1, price: 0 /* uses product.price */ },
   po3:    { label: "Pack of 3", short: "PO3", count: 3, price: 150 },
   po5:    { label: "Pack of 5", short: "PO5", count: 5, price: 250 },
@@ -271,6 +271,7 @@ export function variantPrice(variant: Variant, productSlug: string): number {
 }
 
 export function variantLabel(variant: Variant): string {
+  if (variant.startsWith("custom")) return "Custom Hamper";
   if (CATALOG[variant]?.isHamper) return "Hamper";
   return VARIANT_META[variant]?.label ?? "Hamper";
 }

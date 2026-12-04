@@ -32,6 +32,12 @@ import {
   Power,
   ShieldCheck,
   Gift,
+  Users,
+  Eye,
+  EyeOff,
+  Mail,
+  Phone,
+  MapPin,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,7 +54,7 @@ import { ADMIN_ORDER_STATUSES, STATUS_LABEL, STATUS_STYLE, OrderStatus } from "@
 import { CATALOG, CatalogProduct } from "@/lib/catalog";
 import { useInventory, updateProductStock } from "@/lib/inventory";
 import { useProducts, Product } from "@/lib/products";
-import { useCoupons, Coupon } from "@/lib/coupons";
+import { useCoupons, Coupon, CouponRedemption, fetchCouponRedemptions } from "@/lib/coupons";
 import { ManagePicturesModal } from "@/components/ManagePicturesModal";
 import { SkuModal } from "@/components/SkuModal";
 import {
@@ -66,15 +72,29 @@ import { cn } from "@/lib/utils";
 
 type AdminOrder = {
   id: string;
+  user_id?: string | null;
   status: OrderStatus;
   customer_name: string;
   customer_phone: string;
+  customer_email?: string | null;
+  account_name?: string | null;
+  account_email?: string | null;
   delivery_address: string;
+  pincode?: string | null;
   delivery_distance_km: number;
+  subtotal_inr?: number;
+  discount_inr?: number;
+  coupon_code?: string | null;
   total_inr: number;
   upi_reference: string | null;
   created_at: string;
-  order_items: { product_name: string; quantity: number; line_total_inr: number }[];
+  order_items: {
+    product_name: string;
+    quantity: number;
+    line_total_inr: number;
+    variant?: string;
+    pack_items?: string[];
+  }[];
 };
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -112,7 +132,7 @@ export default function AdminPage() {
   const [isRefreshingInventory, setIsRefreshingInventory] = useState(false);
   const [selectedProductForImages, setSelectedProductForImages] = useState<CatalogProduct | null>(null);
 
-  // Dynamic Products Hook & SKU Management
+  // Dynamic Products Hook & SKU Management (include inactive so Admin can view & re-enable hidden SKUs)
   const {
     products: dynamicProducts,
     loading: productsLoading,
@@ -120,7 +140,7 @@ export default function AdminPage() {
     addProduct,
     updateProduct,
     deleteProduct,
-  } = useProducts();
+  } = useProducts({ includeInactive: true });
 
   const [isSkuModalOpen, setIsSkuModalOpen] = useState(false);
   const [selectedProductForSkuModal, setSelectedProductForSkuModal] = useState<Product | null>(null);
@@ -216,6 +236,23 @@ export default function AdminPage() {
   const [deletingCoupon, setDeletingCoupon] = useState<Coupon | null>(null);
   const [isDeletingCoupon, setIsDeletingCoupon] = useState(false);
 
+  // Coupon Redemptions State
+  const [redemptions, setRedemptions] = useState<CouponRedemption[]>([]);
+  const [redemptionsLoading, setRedemptionsLoading] = useState(false);
+  const [viewingRedemptionsCoupon, setViewingRedemptionsCoupon] = useState<Coupon | null>(null);
+  const [redemptionSearch, setRedemptionSearch] = useState("");
+  const [redemptionCouponFilter, setRedemptionCouponFilter] = useState<string>("all");
+
+  const loadRedemptions = async () => {
+    setRedemptionsLoading(true);
+    try {
+      const list = await fetchCouponRedemptions();
+      setRedemptions(list);
+    } finally {
+      setRedemptionsLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (authLoading || adminLoading) return;
     if (!user) {
@@ -228,31 +265,58 @@ export default function AdminPage() {
       return;
     }
     void loadOrders();
+    void loadRedemptions();
   }, [user, isAdmin, authLoading, adminLoading, navigate]);
 
   const loadOrders = async () => {
     setLoading(true);
     const { data, error } = await supabase
       .from("orders")
-      .select("id, status, customer_name, customer_phone, delivery_address, delivery_distance_km, total_inr, upi_reference, created_at, order_items(product_name, quantity, line_total_inr)")
+      .select("id, user_id, status, customer_name, customer_phone, customer_email, delivery_address, pincode, delivery_distance_km, subtotal_inr, discount_inr, coupon_code, total_inr, upi_reference, created_at, order_items(product_name, quantity, line_total_inr, variant, pack_items)")
       .neq("status", "pending_payment")
       .order("created_at", { ascending: false });
     if (error) {
       toast.error(error.message);
     } else if (data) {
+      const userIds = Array.from(new Set(data.map((o: any) => o.user_id).filter(Boolean)));
+      const profileMap = new Map<string, { display_name?: string | null; email?: string | null }>();
+      if (userIds.length > 0) {
+        try {
+          const { data: profilesData } = await supabase
+            .from("profiles")
+            .select("id, display_name, email")
+            .in("id", userIds);
+          if (Array.isArray(profilesData)) {
+            profilesData.forEach((p: any) => {
+              profileMap.set(p.id, { display_name: p.display_name, email: p.email });
+            });
+          }
+        } catch (profileErr) {
+          console.warn("Failed to fetch order customer profiles:", profileErr);
+        }
+      }
+
       setOrders(
         data
           .filter((o: any) => o.status !== "pending_payment")
-          .map((o: any) => ({
-            ...o,
-            status: o.status as OrderStatus,
-            total_inr: Number(o.total_inr),
-            delivery_distance_km: Number(o.delivery_distance_km),
-            order_items: (o.order_items ?? []).map((it: any) => ({
-              ...it,
-              line_total_inr: Number(it.line_total_inr),
-            })),
-          }))
+          .map((o: any) => {
+            const prof = o.user_id ? profileMap.get(o.user_id) : undefined;
+            return {
+              ...o,
+              status: o.status as OrderStatus,
+              total_inr: Number(o.total_inr),
+              subtotal_inr: o.subtotal_inr != null ? Number(o.subtotal_inr) : undefined,
+              discount_inr: o.discount_inr != null ? Number(o.discount_inr) : 0,
+              delivery_distance_km: Number(o.delivery_distance_km),
+              account_name: prof?.display_name || null,
+              account_email: prof?.email || o.customer_email || null,
+              order_items: (o.order_items ?? []).map((it: any) => ({
+                ...it,
+                line_total_inr: Number(it.line_total_inr),
+                pack_items: Array.isArray(it.pack_items) ? it.pack_items : [],
+              })),
+            };
+          })
       );
     }
     setLoading(false);
@@ -337,30 +401,53 @@ export default function AdminPage() {
   };
 
   const handleOpenEditSkuModal = (product: any) => {
-    const fullProd = dynamicProducts.find((p) => p.slug === product.slug) || {
+    const dyn = dynamicProducts.find((p) => p.slug === product.slug);
+    const stockInfo = getProductStock(product.slug);
+    const livePrice = getMRP(product.slug) || dyn?.price || product.price || 60;
+    const liveImages = (getImages ? getImages(product.slug) : null) || dyn?.images || (product.image ? [product.image] : []);
+
+    const fullProd: Product = {
       slug: product.slug,
-      name: product.name,
-      tagline: product.tagline || "",
-      description: "",
-      price: getMRP(product.slug) || product.price || 60,
-      category: product.category,
-      image: (getMainImage ? getMainImage(product.slug) : null) || product.image,
-      images: (getImages ? getImages(product.slug) : null) || (product.image ? [product.image] : []),
-      initial_stock: getProductStock(product.slug).initial,
-      sold_stock: getProductStock(product.slug).sold,
-      available_stock: getProductStock(product.slug).available,
-      moq: product.moq || 1,
-      is_hamper: Boolean(product.isHamper),
-      is_sold_out: getProductStock(product.slug).isOut,
-      is_active: true,
-      main_ingredients: [],
-      full_ingredients: "",
-      features: [],
-      nutrition_facts: [],
-      benefits: [],
+      name: dyn?.name || product.name,
+      tagline: dyn?.tagline || product.tagline || "",
+      description: dyn?.description || "",
+      price: livePrice,
+      category: dyn?.category || product.category,
+      image: liveImages[0] || dyn?.image || product.image || "",
+      images: liveImages,
+      initial_stock: stockInfo.initial,
+      sold_stock: stockInfo.sold,
+      available_stock: stockInfo.available,
+      moq: dyn?.moq || product.moq || 1,
+      is_hamper: Boolean(dyn?.is_hamper ?? product.isHamper),
+      is_sold_out: stockInfo.isOut,
+      is_active: dyn ? dyn.is_active !== false : true,
+      is_custom: Boolean(dyn?.is_custom),
+      main_ingredients: dyn?.main_ingredients || [],
+      full_ingredients: dyn?.full_ingredients || "",
+      features: dyn?.features || [],
+      nutrition_facts: dyn?.nutrition_facts || [],
+      benefits: dyn?.benefits || [],
+      net_weight: dyn?.net_weight,
+      shelf_life: dyn?.shelf_life,
     };
-    setSelectedProductForSkuModal(fullProd as Product);
+    setSelectedProductForSkuModal(fullProd);
     setIsSkuModalOpen(true);
+  };
+
+  const handleToggleSkuActive = async (product: any) => {
+    const dyn = dynamicProducts.find((p) => p.slug === product.slug);
+    const nextActive = dyn ? dyn.is_active === false : false;
+    const res = await updateProduct(product.slug, { is_active: nextActive });
+    if (res.success) {
+      toast.success(
+        nextActive
+          ? `"${product.name}" is now visible on the store!`
+          : `"${product.name}" hidden from the public store.`
+      );
+    } else {
+      toast.error(res.error || "Failed to update visibility");
+    }
   };
 
   const handleSaveSku = async (data: Partial<Product>, isEdit: boolean): Promise<boolean> => {
@@ -477,8 +564,8 @@ export default function AdminPage() {
   // Coupon Helpers & Calculations
   const handleRefreshCoupons = async () => {
     setIsRefreshingCoupons(true);
-    await refreshCoupons();
-    toast.success("Coupons refreshed from database");
+    await Promise.all([refreshCoupons(), loadRedemptions()]);
+    toast.success("Coupons & redemptions refreshed from database");
     setIsRefreshingCoupons(false);
   };
 
@@ -814,36 +901,66 @@ export default function AdminPage() {
                     <div className="grid md:grid-cols-2 gap-4 mb-4 text-sm">
                       <div>
                         <p className="font-semibold text-foreground">{o.customer_name}</p>
-                        <a href={`tel:${o.customer_phone}`} className="text-primary hover:underline font-medium">
+                        {(o.account_name || o.account_email) && (
+                          <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5 flex-wrap">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary font-semibold">
+                              <Users className="w-3 h-3" />
+                              Account: {o.account_name || o.account_email}
+                            </span>
+                            {o.account_email && o.account_email !== o.account_name && (
+                              <span className="text-muted-foreground">{o.account_email}</span>
+                            )}
+                          </p>
+                        )}
+                        <a href={`tel:${o.customer_phone}`} className="text-primary hover:underline font-medium block mt-1">
                           {o.customer_phone}
                         </a>
                         <p className="text-muted-foreground mt-1 leading-relaxed">{o.delivery_address}</p>
                         <p className="text-xs text-muted-foreground mt-1">
-                          📍 {o.delivery_distance_km.toFixed(2)} km from store
+                          📍 {o.delivery_distance_km.toFixed(2)} km from store{o.pincode ? ` · PIN ${o.pincode}` : ""}
                         </p>
                       </div>
                       <div>
                         <div className="space-y-1.5">
                           {o.order_items.map((it, idx) => (
-                            <div key={idx} className="flex justify-between text-xs sm:text-sm">
-                              <span className="text-muted-foreground">
-                                {it.product_name} × {it.quantity}
-                              </span>
-                              <span className="font-medium">
-                                {it.line_total_inr === 0 ? (
-                                  <>
-                                    <span className="line-through text-xs text-muted-foreground mr-1.5 font-normal">
-                                      ₹300.00
-                                    </span>
-                                    <span className="text-primary font-bold">FREE</span>
-                                  </>
-                                ) : (
-                                  `₹${it.line_total_inr.toFixed(2)}`
-                                )}
-                              </span>
+                            <div key={idx} className="text-xs sm:text-sm">
+                              <div className="flex justify-between">
+                                <span className="text-muted-foreground">
+                                  {it.product_name} × {it.quantity}
+                                </span>
+                                <span className="font-medium">
+                                  {it.line_total_inr === 0 ? (
+                                    <>
+                                      <span className="line-through text-xs text-muted-foreground mr-1.5 font-normal">
+                                        ₹300.00
+                                      </span>
+                                      <span className="text-primary font-bold">FREE</span>
+                                    </>
+                                  ) : (
+                                    `₹${it.line_total_inr.toFixed(2)}`
+                                  )}
+                                </span>
+                              </div>
+                              {it.pack_items && it.pack_items.length > 0 && (
+                                <p className="text-[11px] text-primary/90 pl-2 mt-0.5">
+                                  ↳ Includes: {it.pack_items.map((s) => CATALOG[s]?.name ?? s).join(", ")}
+                                </p>
+                              )}
                             </div>
                           ))}
                         </div>
+                        {o.coupon_code && (
+                          <div className="mt-2.5 flex items-center justify-between text-xs bg-primary/10 border border-primary/20 rounded-lg px-2.5 py-1.5">
+                            <span className="font-mono font-bold text-primary flex items-center gap-1.5">
+                              <Ticket className="w-3.5 h-3.5" /> Coupon: {o.coupon_code}
+                            </span>
+                            {Number(o.discount_inr || 0) > 0 && (
+                              <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                                -₹{Number(o.discount_inr).toFixed(2)} saved
+                              </span>
+                            )}
+                          </div>
+                        )}
                         <div className="flex justify-between font-display text-lg pt-2 border-t border-border/50 mt-3">
                           <span className="font-bold text-foreground">Total</span>
                           <span className="text-gradient font-black">₹{o.total_inr.toFixed(2)}</span>
@@ -1110,6 +1227,11 @@ export default function AdminPage() {
                               <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 uppercase tracking-wide">
                                 {CATEGORY_LABELS[product.category] || product.category}
                               </span>
+                              {product.raw?.is_active === false && (
+                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 uppercase tracking-wide">
+                                  Hidden from Store
+                                </span>
+                              )}
                             </div>
 
                             <p className="text-xs text-muted-foreground">{product.tagline}</p>
@@ -1168,7 +1290,7 @@ export default function AdminPage() {
                                 </Button>
                               )}
 
-                               {/* Edit SKU Details */}
+                              {/* Edit SKU Details */}
                               <Button
                                 type="button"
                                 size="sm"
@@ -1179,6 +1301,33 @@ export default function AdminPage() {
                               >
                                 <Edit2 className="w-3.5 h-3.5 text-primary" />
                                 <span>Edit SKU</span>
+                              </Button>
+
+                              {/* Toggle Store Visibility */}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleToggleSkuActive(product)}
+                                className={cn(
+                                  "h-7 px-2.5 rounded-lg text-xs font-semibold shadow-xs cursor-pointer gap-1.5",
+                                  product.raw?.is_active === false
+                                    ? "border-emerald-500/40 text-emerald-600 hover:bg-emerald-500/10"
+                                    : "border-border/80 text-muted-foreground hover:text-foreground"
+                                )}
+                                title={product.raw?.is_active === false ? "Publish this product to the website" : "Hide this product from the website"}
+                              >
+                                {product.raw?.is_active === false ? (
+                                  <>
+                                    <Eye className="w-3.5 h-3.5" />
+                                    <span>Publish</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                    <span>Hide</span>
+                                  </>
+                                )}
                               </Button>
 
                               {/* Delete SKU */}
@@ -1866,6 +2015,57 @@ export default function AdminPage() {
                         </div>
                       </div>
 
+                      {/* Redeemed By Summary Row */}
+                      {(() => {
+                        const couponRedemptions = redemptions.filter(
+                          (r) => r.coupon_code.toUpperCase() === coupon.code.toUpperCase()
+                        );
+                        return (
+                          <div className="rounded-xl bg-background/60 border border-border/50 p-3 flex items-center justify-between gap-3 flex-wrap text-xs">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                                <Users className="w-3.5 h-3.5 text-primary shrink-0" />
+                                <span>Redeemed By ({couponRedemptions.length})</span>
+                              </div>
+                              {couponRedemptions.length === 0 ? (
+                                <p className="text-[11px] text-muted-foreground mt-0.5">
+                                  No account redemptions recorded yet.
+                                </p>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5 mt-1.5">
+                                  {couponRedemptions.slice(0, 3).map((r) => (
+                                    <span
+                                      key={r.id}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 text-[11px] font-medium"
+                                      title={`${r.account_name} (${r.account_email || r.customer_phone})`}
+                                    >
+                                      {r.account_name}
+                                      {r.account_email ? ` (${r.account_email})` : ""}
+                                    </span>
+                                  ))}
+                                  {couponRedemptions.length > 3 && (
+                                    <span className="text-[11px] text-muted-foreground font-medium px-1.5 py-0.5">
+                                      +{couponRedemptions.length - 3} more
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setViewingRedemptionsCoupon(coupon)}
+                              className="h-7 px-2.5 rounded-lg text-[11px] font-semibold gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Users className="w-3 h-3 text-primary" />
+                              View Users ({couponRedemptions.length})
+                            </Button>
+                          </div>
+                        );
+                      })()}
+
                       {/* Card Bottom Controls */}
                       <div className="flex items-center justify-between gap-3 pt-2 border-t border-border/40 flex-wrap">
                         <div className="flex items-center gap-2">
@@ -1911,6 +2111,176 @@ export default function AdminPage() {
                 })}
               </div>
             )}
+
+            {/* Coupon Redemption History (Full Account & Order Data) */}
+            <div className="bg-card border border-border/60 rounded-2xl p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-display text-xl sm:text-2xl font-bold text-foreground flex items-center gap-2">
+                    <Users className="w-5 h-5 text-primary" />
+                    <span>Coupon Redemptions &amp; Account Details</span>
+                  </h3>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Every account that used and redeemed a coupon code, along with their contact and order data.
+                  </p>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <div className="relative min-w-[220px]">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      placeholder="Search user, email, phone, code..."
+                      value={redemptionSearch}
+                      onChange={(e) => setRedemptionSearch(e.target.value)}
+                      className="pl-8 h-9 text-xs bg-background rounded-xl"
+                    />
+                  </div>
+                  <Select value={redemptionCouponFilter} onValueChange={setRedemptionCouponFilter}>
+                    <SelectTrigger className="w-full sm:w-[170px] h-9 text-xs bg-background rounded-xl">
+                      <SelectValue placeholder="All Codes" />
+                    </SelectTrigger>
+                    <SelectContent className="bg-card border-border">
+                      <SelectItem value="all">All Codes ({redemptions.length})</SelectItem>
+                      {coupons.map((c) => {
+                        const cnt = redemptions.filter((r) => r.coupon_code.toUpperCase() === c.code.toUpperCase()).length;
+                        return (
+                          <SelectItem key={c.id} value={c.code.toUpperCase()}>
+                            {c.code} ({cnt})
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {(() => {
+                const filteredRedemptions = redemptions.filter((r) => {
+                  if (redemptionCouponFilter !== "all" && r.coupon_code.toUpperCase() !== redemptionCouponFilter) {
+                    return false;
+                  }
+                  if (redemptionSearch.trim()) {
+                    const q = redemptionSearch.toLowerCase();
+                    return (
+                      r.coupon_code.toLowerCase().includes(q) ||
+                      r.account_name.toLowerCase().includes(q) ||
+                      r.account_email.toLowerCase().includes(q) ||
+                      r.customer_name.toLowerCase().includes(q) ||
+                      r.customer_phone.toLowerCase().includes(q) ||
+                      r.delivery_address.toLowerCase().includes(q) ||
+                      r.order_id.toLowerCase().includes(q)
+                    );
+                  }
+                  return true;
+                });
+
+                if (redemptionsLoading) {
+                  return (
+                    <div className="py-10 text-center text-xs text-muted-foreground">
+                      Loading coupon redemption history...
+                    </div>
+                  );
+                }
+
+                if (filteredRedemptions.length === 0) {
+                  return (
+                    <div className="py-10 text-center rounded-xl border border-border/40 bg-background/40 text-muted-foreground">
+                      <Ticket className="w-8 h-8 mx-auto mb-2 opacity-30 text-primary" />
+                      <p className="text-sm font-semibold text-foreground">No coupon redemptions found</p>
+                      <p className="text-xs mt-1">
+                        When customers complete payment using a coupon code, their account details and order summary will appear here.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-3">
+                    {filteredRedemptions.map((r) => (
+                      <div
+                        key={`${r.coupon_code}-${r.id}`}
+                        className="rounded-xl border border-border/60 bg-background/60 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                      >
+                        <div className="space-y-1.5 min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono font-black text-xs px-2.5 py-1 rounded-lg bg-primary/15 text-primary border border-primary/25">
+                              {r.coupon_code}
+                            </span>
+                            <span className="font-bold text-sm text-foreground">
+                              {r.account_name}
+                            </span>
+                            {r.customer_name && r.customer_name !== r.account_name && (
+                              <span className="text-xs text-muted-foreground">
+                                (Recipient: {r.customer_name})
+                              </span>
+                            )}
+                            <Badge variant="outline" className="text-[10px] uppercase">
+                              {STATUS_LABEL[r.order_status as OrderStatus] || r.order_status}
+                            </Badge>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                            {r.account_email && (
+                              <span className="inline-flex items-center gap-1">
+                                <Mail className="w-3 h-3 text-primary" />
+                                {r.account_email}
+                              </span>
+                            )}
+                            {r.customer_phone && (
+                              <a href={`tel:${r.customer_phone}`} className="inline-flex items-center gap-1 text-primary hover:underline">
+                                <Phone className="w-3 h-3" />
+                                {r.customer_phone}
+                              </a>
+                            )}
+                            {r.user_id && (
+                              <span className="font-mono text-[10px] opacity-75">
+                                UID: {r.user_id.slice(0, 8)}
+                              </span>
+                            )}
+                          </div>
+
+                          {r.delivery_address && (
+                            <p className="text-xs text-muted-foreground flex items-start gap-1">
+                              <MapPin className="w-3 h-3 text-primary shrink-0 mt-0.5" />
+                              <span>
+                                {r.delivery_address}
+                                {r.pincode ? ` (PIN: ${r.pincode})` : ""}
+                              </span>
+                            </p>
+                          )}
+
+                          {r.items && r.items.length > 0 && (
+                            <p className="text-[11px] text-muted-foreground pt-0.5">
+                              Items: {r.items.map((it) => `${it.product_name} × ${it.quantity}`).join(", ")}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex lg:flex-col items-end justify-between gap-1 shrink-0 border-t lg:border-t-0 pt-2 lg:pt-0 border-border/40 text-right">
+                          <div className="text-xs">
+                            <span className="text-muted-foreground">Order </span>
+                            <span className="font-mono font-semibold text-foreground">#{r.order_id.slice(0, 8)}</span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {r.discount_inr > 0 && (
+                              <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                                -₹{r.discount_inr.toFixed(2)} saved
+                              </span>
+                            )}
+                            <span className="font-display font-black text-base text-foreground">
+                              ₹{r.total_inr.toFixed(2)}
+                            </span>
+                          </div>
+                          <span className="text-[11px] text-muted-foreground">
+                            {r.redeemed_at ? format(new Date(r.redeemed_at), "PPp") : ""}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
           </div>
         )}
       </div>
@@ -2205,6 +2575,121 @@ export default function AdminPage() {
             >
               {isDeletingCoupon && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
               Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Manage Pictures Modal */}
+      <ManagePicturesModal
+        product={selectedProductForImages}
+        isOpen={!!selectedProductForImages}
+        onClose={() => setSelectedProductForImages(null)}
+        customImages={
+          selectedProductForImages
+            ? (inventory[selectedProductForImages.slug]?.images ??
+               dynamicProducts.find((p) => p.slug === selectedProductForImages.slug)?.images ??
+               null)
+            : null
+        }
+      />
+
+      {/* Coupon Redemptions Details Modal */}
+      <Dialog open={!!viewingRedemptionsCoupon} onOpenChange={(open) => !open && setViewingRedemptionsCoupon(null)}>
+        <DialogContent className="max-w-2xl bg-card border-border rounded-2xl max-h-[85vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle className="font-display text-2xl flex items-center gap-2">
+              <Ticket className="w-5 h-5 text-primary" />
+              <span>Redemptions for {viewingRedemptionsCoupon?.code}</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Account usernames, emails, phone numbers, and order details of everyone who redeemed this coupon.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="flex-1 overflow-y-auto space-y-3 py-2 pr-1">
+            {(() => {
+              const list = viewingRedemptionsCoupon
+                ? redemptions.filter(
+                    (r) => r.coupon_code.toUpperCase() === viewingRedemptionsCoupon.code.toUpperCase()
+                  )
+                : [];
+              if (list.length === 0) {
+                return (
+                  <div className="py-10 text-center text-muted-foreground text-sm">
+                    No redemptions recorded for <span className="font-mono font-bold">{viewingRedemptionsCoupon?.code}</span> yet.
+                  </div>
+                );
+              }
+              return list.map((r) => (
+                <div
+                  key={`${r.coupon_code}-${r.id}`}
+                  className="rounded-xl border border-border/70 bg-background/70 p-4 space-y-2 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold text-sm text-foreground">{r.account_name}</span>
+                      {r.customer_name && r.customer_name !== r.account_name && (
+                        <span className="text-muted-foreground">(Order Name: {r.customer_name})</span>
+                      )}
+                      <Badge variant="outline" className="text-[10px]">
+                        {STATUS_LABEL[r.order_status as OrderStatus] || r.order_status}
+                      </Badge>
+                    </div>
+                    <span className="font-mono text-muted-foreground">#{r.order_id.slice(0, 8)}</span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                    {r.account_email && (
+                      <span className="inline-flex items-center gap-1">
+                        <Mail className="w-3 h-3 text-primary" /> {r.account_email}
+                      </span>
+                    )}
+                    {r.customer_phone && (
+                      <span className="inline-flex items-center gap-1">
+                        <Phone className="w-3 h-3 text-primary" /> {r.customer_phone}
+                      </span>
+                    )}
+                    {r.user_id && <span className="font-mono text-[10px]">UID: {r.user_id}</span>}
+                  </div>
+
+                  {r.delivery_address && (
+                    <p className="text-muted-foreground flex items-start gap-1">
+                      <MapPin className="w-3 h-3 text-primary shrink-0 mt-0.5" />
+                      <span>
+                        {r.delivery_address}
+                        {r.pincode ? ` · PIN ${r.pincode}` : ""}
+                      </span>
+                    </p>
+                  )}
+
+                  {r.items && r.items.length > 0 && (
+                    <p className="text-muted-foreground">
+                      Items: {r.items.map((it) => `${it.product_name} × ${it.quantity}`).join(", ")}
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between pt-2 border-t border-border/40">
+                    <span className="text-muted-foreground">
+                      {r.redeemed_at ? format(new Date(r.redeemed_at), "PPp") : ""}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {r.discount_inr > 0 && (
+                        <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                          Saved ₹{r.discount_inr.toFixed(2)}
+                        </span>
+                      )}
+                      <span className="font-bold text-foreground">Paid ₹{r.total_inr.toFixed(2)}</span>
+                    </div>
+                  </div>
+                </div>
+              ));
+            })()}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setViewingRedemptionsCoupon(null)} className="rounded-xl">
+              Close
             </Button>
           </DialogFooter>
         </DialogContent>

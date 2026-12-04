@@ -27,6 +27,8 @@ type Order = {
   subtotal_inr: number;
   delivery_fee_inr: number;
   total_inr: number;
+  coupon_code?: string | null;
+  discount_inr?: number | null;
   delivery_address: string;
   landmark: string | null;
   pincode: string | null;
@@ -82,6 +84,8 @@ export default function PayPage() {
           subtotal_inr,
           delivery_fee_inr,
           total_inr,
+          coupon_code,
+          discount_inr,
           delivery_address,
           landmark,
           pincode,
@@ -245,13 +249,45 @@ export default function PayPage() {
 
             // Redeem coupon applied to this order and automatically update usage & available quota
             const orderCouponCode =
-              (order as any).coupon_code ||
+              order.coupon_code ||
               localStorage.getItem(`fomo_order_coupon_${order.id}`) ||
               localStorage.getItem("fomo_coupon_code");
 
             if (orderCouponCode) {
               try {
-                await redeemCoupon(orderCouponCode);
+                // Ensure coupon_code is persisted on the order row as well
+                if (!order.coupon_code) {
+                  await supabase
+                    .from("orders")
+                    .update({ coupon_code: orderCouponCode.trim().toUpperCase() })
+                    .eq("id", order.id);
+                }
+                const accountName =
+                  user?.user_metadata?.full_name ||
+                  user?.user_metadata?.name ||
+                  order.customer_name ||
+                  user?.email?.split("@")[0] ||
+                  "Customer";
+                await redeemCoupon(orderCouponCode, {
+                  orderId: order.id,
+                  userId: user?.id ?? null,
+                  accountName,
+                  accountEmail: order.customer_email || user?.email || "",
+                  customerName: order.customer_name,
+                  customerPhone: order.customer_phone,
+                  deliveryAddress: order.delivery_address,
+                  pincode: order.pincode,
+                  discountInr: Number(order.discount_inr || 0),
+                  subtotalInr: order.subtotal_inr,
+                  totalInr: order.total_inr,
+                  items: (order.order_items || []).map((i) => ({
+                    product_name: i.product_name,
+                    quantity: i.quantity,
+                    line_total_inr: i.line_total_inr,
+                    variant: i.variant,
+                    pack_items: i.pack_items,
+                  })),
+                });
               } catch (e) {
                 console.warn("Could not redeem coupon:", e);
               } finally {

@@ -492,4 +492,41 @@ CREATE POLICY "Anyone can delete products" ON public.products
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.products TO anon, authenticated, service_role;
 
+-- =========================================================
+-- 11. Coupon Redemptions Audit Table
+-- Tracks every customer account that redeemed a coupon code
+-- =========================================================
+CREATE TABLE IF NOT EXISTS public.coupon_redemptions (
+  id UUID NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
+  coupon_code TEXT NOT NULL,
+  order_id UUID REFERENCES public.orders(id) ON DELETE CASCADE,
+  user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+  account_name TEXT NOT NULL DEFAULT '',
+  account_email TEXT NOT NULL DEFAULT '',
+  customer_name TEXT NOT NULL DEFAULT '',
+  customer_phone TEXT NOT NULL DEFAULT '',
+  delivery_address TEXT NOT NULL DEFAULT '',
+  pincode TEXT,
+  discount_inr NUMERIC(10,2) NOT NULL DEFAULT 0,
+  subtotal_inr NUMERIC(10,2) NOT NULL DEFAULT 0,
+  total_inr NUMERIC(10,2) NOT NULL DEFAULT 0,
+  order_status TEXT NOT NULL DEFAULT 'paid',
+  redeemed_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.coupon_redemptions ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Admins view all coupon redemptions" ON public.coupon_redemptions;
+CREATE POLICY "Admins view all coupon redemptions" ON public.coupon_redemptions
+  FOR SELECT TO authenticated USING (public.has_role(auth.uid(), 'admin'));
+
+DROP POLICY IF EXISTS "Users insert own coupon redemptions" ON public.coupon_redemptions;
+CREATE POLICY "Users insert own coupon redemptions" ON public.coupon_redemptions
+  FOR INSERT TO authenticated WITH CHECK (auth.uid() = user_id);
+
+GRANT SELECT, INSERT ON public.coupon_redemptions TO authenticated;
+GRANT ALL ON public.coupon_redemptions TO service_role;
+CREATE INDEX IF NOT EXISTS idx_coupon_redemptions_code ON public.coupon_redemptions(coupon_code, redeemed_at DESC);
+
+
 

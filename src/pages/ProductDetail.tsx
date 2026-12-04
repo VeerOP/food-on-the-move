@@ -1,7 +1,7 @@
 import { useParams, Link, useNavigate, useLocation } from "react-router-dom";
 import { useState, useEffect } from "react";
 import { motion } from "framer-motion";
-import { ArrowLeft, Leaf, Zap, Heart, Award, CheckCircle, ChevronLeft, ChevronRight, ShoppingCart, Star, Zap as ZapIcon } from "lucide-react";
+import { ArrowLeft, Leaf, Zap, Heart, Award, CheckCircle, ChevronLeft, ChevronRight, ShoppingCart, Star, Zap as ZapIcon, Gift } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
@@ -11,6 +11,8 @@ import { useCart } from "@/hooks/use-cart";
 import { useInventory } from "@/lib/inventory";
 import { CATALOG } from "@/lib/catalog";
 import { getProductDetails, useProducts } from "@/lib/products";
+import { useHamperDraft } from "@/lib/hamperDraft";
+import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { CartCounter } from "@/components/CartCounter";
 import {
@@ -431,14 +433,37 @@ export default function ProductDetail() {
       }
     : staticData;
   const { addToCart, getItemQuantity } = useCart();
-  const { isSoldOut, getMRP, getImages } = useInventory();
+  const { isSoldOut, getMRP, getImages, inventory } = useInventory();
+  const { draft: hamperDraft, addItem: addToHamperDraft } = useHamperDraft();
   const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
   const reviewStats = useProductStats(slug || "");
 
   const isCurrentItemSoldOut = slug ? isSoldOut(slug) : false;
   const currentPrice = slug ? getMRP(slug) : (catalogEntry?.price ?? 0);
-  const productImages = slug ? getImages(slug) : (product?.images ?? (catalogEntry?.image ? [catalogEntry.image] : []));
+  const invCustomImgs = slug ? inventory[slug]?.images : null;
+  const productImages =
+    Array.isArray(invCustomImgs) && invCustomImgs.length > 0
+      ? invCustomImgs
+      : product?.images && product.images.length > 0
+      ? product.images
+      : slug
+      ? getImages(slug)
+      : catalogEntry?.image
+      ? [catalogEntry.image]
+      : [];
+  const qtyInHamper = catalogEntry ? (hamperDraft[catalogEntry.slug] || 0) : 0;
+
+  const handleAddToHamper = () => {
+    if (!catalogEntry || isCurrentItemSoldOut || catalogEntry.isHamper) return;
+    addToHamperDraft(catalogEntry.slug, 1);
+    toast.success(`Added "${catalogEntry.name}" to your Custom Hamper!`, {
+      action: {
+        label: "Open Hamper",
+        onClick: () => navigate("/hampers"),
+      },
+    });
+  };
 
   const handleAdd = async () => {
     if (!catalogEntry || isCurrentItemSoldOut) return;
@@ -754,6 +779,18 @@ export default function ProductDetail() {
                         )}
                       </>
                     )
+                  )}
+                  {!isCurrentItemSoldOut && catalogEntry && !catalogEntry.isHamper && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      onClick={handleAddToHamper}
+                      className="w-full sm:w-auto border-primary/40 text-primary hover:bg-primary/10 gap-2 cursor-pointer"
+                    >
+                      <Gift className="w-4 h-4" />
+                      {qtyInHamper > 0 ? `Add Another to Hamper (${qtyInHamper} in tray)` : "Add to Custom Hamper"}
+                    </Button>
                   )}
                   <Button
                     variant="outline"

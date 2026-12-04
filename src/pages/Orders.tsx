@@ -27,6 +27,8 @@ type OrderRow = {
     product_name: string;
     quantity: number;
     line_total_inr: number;
+    variant?: string;
+    pack_items?: string[];
   }[];
 };
 
@@ -45,7 +47,7 @@ export default function OrdersPage() {
     (async () => {
       const { data, error } = await supabase
         .from("orders")
-        .select("id, customer_name, customer_phone, status, total_inr, subtotal_inr, delivery_fee_inr, delivery_address, delivery_distance_km, upi_reference, created_at, order_items(product_name, quantity, line_total_inr)")
+        .select("id, customer_name, customer_phone, status, total_inr, subtotal_inr, delivery_fee_inr, delivery_address, delivery_distance_km, upi_reference, created_at, order_items(product_name, quantity, line_total_inr, variant, pack_items)")
         .eq("user_id", user.id)
         .neq("status", "pending_payment")
         .order("created_at", { ascending: false });
@@ -62,6 +64,7 @@ export default function OrdersPage() {
               order_items: (o.order_items ?? []).map((it: any) => ({
                 ...it,
                 line_total_inr: Number(it.line_total_inr),
+                pack_items: Array.isArray(it.pack_items) ? it.pack_items : [],
               })),
             }))
         );
@@ -115,18 +118,25 @@ export default function OrdersPage() {
                 </div>
                 <div className="space-y-1 mb-4 text-sm">
                   {o.order_items.map((it, idx) => (
-                    <div key={idx} className="flex justify-between">
-                      <span className="text-muted-foreground">{it.product_name} × {it.quantity}</span>
-                      <span>
-                        {it.line_total_inr === 0 ? (
-                          <>
-                            <span className="line-through text-xs text-muted-foreground mr-1.5 font-normal">₹300.00</span>
-                            <span className="text-primary font-bold">FREE</span>
-                          </>
-                        ) : (
-                          `₹${it.line_total_inr.toFixed(2)}`
-                        )}
-                      </span>
+                    <div key={idx}>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">{it.product_name} × {it.quantity}</span>
+                        <span>
+                          {it.line_total_inr === 0 ? (
+                            <>
+                              <span className="line-through text-xs text-muted-foreground mr-1.5 font-normal">₹300.00</span>
+                              <span className="text-primary font-bold">FREE</span>
+                            </>
+                          ) : (
+                            `₹${it.line_total_inr.toFixed(2)}`
+                          )}
+                        </span>
+                      </div>
+                      {it.pack_items && it.pack_items.length > 0 && (
+                        <p className="text-xs text-primary/80 pl-2 mt-0.5">
+                          ↳ Includes: {it.pack_items.join(", ")}
+                        </p>
+                      )}
                     </div>
                   ))}
                 </div>

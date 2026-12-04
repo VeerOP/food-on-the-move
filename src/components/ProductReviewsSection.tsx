@@ -1,11 +1,12 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Star, MessageSquarePlus, CheckCircle2, User, ThumbsUp, Sparkles } from "lucide-react";
+import { Star, MessageSquarePlus, CheckCircle2, User, Sparkles, AtSign, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useProductReviews } from "@/lib/reviews";
 import { useAuth } from "@/hooks/use-auth";
+import { supabase } from "@/integrations/supabase/client";
 
 interface ProductReviewsSectionProps {
   productSlug: string;
@@ -19,17 +20,75 @@ export function ProductReviewsSection({ productSlug, productName }: ProductRevie
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [rating, setRating] = useState(5);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
+  const [accountDisplayName, setAccountDisplayName] = useState("");
   const [userName, setUserName] = useState("");
+  const [nameEdited, setNameEdited] = useState(false);
   const [title, setTitle] = useState("");
   const [comment, setComment] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
+  const fallbackAccountHandle =
+    user?.user_metadata?.user_name ||
+    user?.user_metadata?.preferred_username ||
+    user?.user_metadata?.full_name ||
+    user?.user_metadata?.name ||
+    user?.email?.split("@")[0] ||
+    "";
+
+  useEffect(() => {
+    if (!user) {
+      setAccountDisplayName("");
+      return;
+    }
+    let active = true;
+    const base =
+      user.user_metadata?.full_name ||
+      user.user_metadata?.name ||
+      user.email?.split("@")[0] ||
+      "";
+    setAccountDisplayName(base);
+    if (!nameEdited && base) {
+      setUserName(base);
+    }
+
+    (async () => {
+      try {
+        const { data } = await supabase
+          .from("profiles")
+          .select("display_name, email")
+          .eq("id", user.id)
+          .maybeSingle();
+        if (!active || !data) return;
+        const resolved =
+          (data.display_name && data.display_name !== data.email ? data.display_name : null) ||
+          base ||
+          data.email?.split("@")[0] ||
+          "";
+        if (resolved) {
+          setAccountDisplayName(resolved);
+          if (!nameEdited) setUserName(resolved);
+        }
+      } catch (err) {
+        console.warn("Failed to resolve profile display name:", err);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [user, nameEdited]);
+
   const effectiveRating = hoverRating ?? rating;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedName = (userName.trim() || accountDisplayName.trim() || fallbackAccountHandle.trim());
+    if (!resolvedName) {
+      setErrorMsg("Please enter your username or name so others can see who wrote this review.");
+      return;
+    }
     if (!comment.trim()) {
       setErrorMsg("Please write a few words about your experience.");
       return;
@@ -39,9 +98,12 @@ export function ProductReviewsSection({ productSlug, productName }: ProductRevie
     setErrorMsg("");
 
     try {
-      const authorName = userName.trim() || user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Snack Lover";
+      const handleBase =
+        user?.email?.split("@")[0] ||
+        resolvedName.toLowerCase().replace(/[^a-z0-9._-]+/g, "");
       await postReview({
-        user_name: authorName,
+        user_name: resolvedName,
+        user_username: handleBase,
         rating,
         title: title.trim(),
         comment: comment.trim(),
@@ -219,17 +281,32 @@ export function ProductReviewsSection({ productSlug, productName }: ProductRevie
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {/* Name Input */}
+                      {/* Username / Name Input */}
                       <div>
                         <label className="block text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">
-                          Your Name (Optional)
+                          Your Username / Name <span className="text-primary">*</span>
                         </label>
                         <Input
-                          placeholder={user?.user_metadata?.full_name || "e.g. Rahul Sharma"}
+                          placeholder={accountDisplayName || fallbackAccountHandle || "e.g. rahul_sharma or Rahul Sharma"}
                           value={userName}
-                          onChange={(e) => setUserName(e.target.value)}
+                          onChange={(e) => {
+                            setUserName(e.target.value);
+                            setNameEdited(true);
+                          }}
                           className="bg-background border-border/70 rounded-xl"
+                          required
                         />
+                        {user && (
+                          <p className="text-[11px] text-muted-foreground mt-1 flex items-center gap-1">
+                            <AtSign className="w-3 h-3 text-primary" />
+                            <span>
+                              Account username:{" "}
+                              <strong className="text-foreground">
+                                @{user.email?.split("@")[0] || accountDisplayName}
+                              </strong>
+                            </span>
+                          </p>
+                        )}
                       </div>
 
                       {/* Headline / Title */}
@@ -314,64 +391,89 @@ export function ProductReviewsSection({ productSlug, productName }: ProductRevie
               </Button>
             </div>
           ) : (
-            reviews.map((rev) => (
-              <motion.div
-                key={rev.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="bg-card border border-border/60 rounded-2xl p-5 sm:p-6 shadow-xs hover:border-border transition-colors"
-              >
-                <div className="flex items-start justify-between gap-4 mb-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-primary/15 text-primary font-bold flex items-center justify-center shrink-0 uppercase text-sm border border-primary/25">
-                      {rev.user_name.charAt(0) || <User className="w-4 h-4" />}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-foreground text-sm">
-                          {rev.user_name}
-                        </span>
-                        <span className="text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                          Organic Review
+            reviews.map((rev) => {
+              const isGenericName =
+                !rev.user_name ||
+                rev.user_name === "Anonymous Snacker" ||
+                rev.user_name === "Snack Lover";
+              const displayName =
+                isGenericName && rev.user_id && user?.id === rev.user_id && (accountDisplayName || fallbackAccountHandle)
+                  ? (accountDisplayName || fallbackAccountHandle)
+                  : (rev.user_name || "Snacker");
+              const handleSlug = (
+                rev.user_username ||
+                displayName.toLowerCase().replace(/[^a-z0-9._-]+/g, "") ||
+                "snacker"
+              ).replace(/^@+/, "");
+
+              return (
+                <motion.div
+                  key={rev.id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="bg-card border border-border/60 rounded-2xl p-5 sm:p-6 shadow-xs hover:border-border transition-colors"
+                >
+                  <div className="flex items-start justify-between gap-4 mb-3 flex-wrap">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-full bg-primary/15 text-primary font-bold flex items-center justify-center shrink-0 uppercase text-sm border border-primary/25">
+                        {displayName.charAt(0) || <User className="w-4 h-4" />}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-foreground text-sm sm:text-base">
+                            {displayName}
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 text-[11px] font-mono font-semibold bg-primary/10 text-primary px-2 py-0.5 rounded-full border border-primary/20">
+                            @{handleSlug}
+                          </span>
+                          {rev.user_id && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                              <ShieldCheck className="w-3 h-3" /> Verified User
+                            </span>
+                          )}
+                          <span className="text-[10px] font-semibold bg-muted text-muted-foreground px-2 py-0.5 rounded-full border border-border/60">
+                            Organic Review
+                          </span>
+                        </div>
+                        <span className="text-xs text-muted-foreground">
+                          Reviewed on{" "}
+                          {new Date(rev.created_at).toLocaleDateString("en-IN", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })}
                         </span>
                       </div>
-                      <span className="text-xs text-muted-foreground">
-                        {new Date(rev.created_at).toLocaleDateString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })}
+                    </div>
+
+                    {/* Stars Pill */}
+                    <div className="flex items-center gap-1 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20 text-amber-500">
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <Star
+                          key={s}
+                          className={`w-3.5 h-3.5 ${
+                            s <= rev.rating ? "fill-amber-400 text-amber-400" : "text-muted-foreground/30"
+                          }`}
+                        />
+                      ))}
+                      <span className="text-xs font-bold ml-1 text-amber-600 dark:text-amber-400">
+                        {rev.rating}.0
                       </span>
                     </div>
                   </div>
 
-                  {/* Stars Pill */}
-                  <div className="flex items-center gap-1 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20 text-amber-500">
-                    {[1, 2, 3, 4, 5].map((s) => (
-                      <Star
-                        key={s}
-                        className={`w-3.5 h-3.5 ${
-                          s <= rev.rating ? "fill-amber-400 text-amber-400" : "text-muted-foreground/30"
-                        }`}
-                      />
-                    ))}
-                    <span className="text-xs font-bold ml-1 text-amber-600 dark:text-amber-400">
-                      {rev.rating}.0
-                    </span>
-                  </div>
-                </div>
+                  {rev.title && (
+                    <h4 className="font-display font-bold text-foreground text-sm sm:text-base mb-1.5">
+                      {rev.title}
+                    </h4>
+                  )}
 
-                {rev.title && (
-                  <h4 className="font-display font-bold text-foreground text-sm sm:text-base mb-1.5">
-                    {rev.title}
-                  </h4>
-                )}
-
-                <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                  {rev.comment}
-                </p>
-              </motion.div>
-            ))
+                  <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
+                    {rev.comment}
+                  </p>
+                </motion.div>
+              );
+            })
           )}
         </div>
       </div>
