@@ -280,8 +280,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
       // Determine coupon effect on Free Bottle eligibility
       const activeCpn = couponCode ? getCouponByCode(couponCode) : null;
+      const isFullCpnDiscount = Boolean(activeCpn && activeCpn.discount_percent >= 100);
       let calculatedDiscount = 0;
-      if (activeCpn && activeCpn.discount_percent > 0) {
+      if (isFullCpnDiscount) {
+        calculatedDiscount = baseSubtotal;
+      } else if (activeCpn && activeCpn.discount_percent > 0) {
         calculatedDiscount = Math.round(baseSubtotal * (activeCpn.discount_percent / 100));
       } else if (couponCode.toUpperCase() === "FOMO20") {
         calculatedDiscount = Math.round(baseSubtotal * 0.20);
@@ -569,8 +572,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const subtotal = items.reduce((s, i) => s + i.quantity * i.price_inr, 0);
 
   const activeCoupon = couponCode ? getCouponByCode(couponCode) ?? null : null;
+  const isFullDiscountCoupon = Boolean(activeCoupon && activeCoupon.discount_percent >= 100);
 
-  const discount = activeCoupon && activeCoupon.discount_percent > 0
+  const discount = isFullDiscountCoupon
+    ? subtotal
+    : activeCoupon && activeCoupon.discount_percent > 0
     ? Math.round(subtotal * (activeCoupon.discount_percent / 100))
     : couponCode.toUpperCase() === "FOMO20"
     ? Math.round(subtotal * 0.20)
@@ -580,6 +586,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const isFreeDeliveryCoupon =
     Boolean(activeCoupon?.is_free_delivery) ||
+    isFullDiscountCoupon ||
     (couponCode.toUpperCase() === "DELIVERYONUS" && subtotal < 2000);
 
   const isFreeBottleEligible = isFreeBottleOfferActive && (

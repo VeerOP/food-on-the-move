@@ -1014,6 +1014,10 @@ export default function AdminPage() {
                             <p className="text-xs text-muted-foreground mt-1 font-semibold text-primary">
                               Razorpay ID: {o.upi_reference}
                             </p>
+                          ) : o.upi_reference.startsWith("COUPON-") ? (
+                            <p className="text-xs mt-1 font-semibold text-emerald-600 dark:text-emerald-400">
+                              100% Off Coupon Order ({o.upi_reference.replace("COUPON-", "")})
+                            </p>
                           ) : (
                             <p className="text-xs text-muted-foreground mt-1">UPI Ref: {o.upi_reference}</p>
                           )

@@ -384,15 +384,44 @@ export default function PayPage() {
     }
   }, [order, user?.email, clearCart]);
 
+  const handleDirectFreeConfirm = useCallback(async (ord: Order) => {
+    setConfirming(true);
+    try {
+      const couponRef = ord.coupon_code
+        ? `COUPON-${ord.coupon_code.trim().toUpperCase()}`
+        : "COUPON-100-FREE";
+      const { error } = await supabase
+        .from("orders")
+        .update({
+          status: "paid",
+          upi_reference: couponRef,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", ord.id);
+      if (error) throw error;
+      await clearCart();
+      setOrder({ ...ord, status: "paid", upi_reference: couponRef });
+      toast.success("Order confirmed directly (₹0 payable).");
+    } catch (err: any) {
+      toast.error(err?.message || "Could not confirm free order");
+    } finally {
+      setConfirming(false);
+    }
+  }, [clearCart]);
+
   useEffect(() => {
     if (order && order.status === "pending_payment" && !hasAutoTriggered) {
       setHasAutoTriggered(true);
+      if (order.total_inr <= 0) {
+        void handleDirectFreeConfirm(order);
+        return;
+      }
       const timer = setTimeout(() => {
         handleRazorpayPayment();
       }, 500);
       return () => clearTimeout(timer);
     }
-  }, [order, hasAutoTriggered, handleRazorpayPayment]);
+  }, [order, hasAutoTriggered, handleRazorpayPayment, handleDirectFreeConfirm]);
 
   if (!order) {
     return (
@@ -428,7 +457,13 @@ export default function PayPage() {
                 <CheckCircle2 className="w-16 h-16 text-primary mb-3 animate-pulse" />
                 <h2 className="font-display text-2xl sm:text-3xl mb-1 text-foreground">Payment Received!</h2>
                 <p className="text-muted-foreground text-sm max-w-sm mx-auto">
-                  Your order is confirmed via Razorpay (Ref: <span className="font-mono text-xs text-primary">{order.upi_reference}</span>).
+                  {order.upi_reference?.startsWith("COUPON-")
+                    ? `Your order is confirmed with 100% Off Coupon (${order.upi_reference.replace("COUPON-", "")}).`
+                    : (
+                      <>
+                        Your order is confirmed via Razorpay (Ref: <span className="font-mono text-xs text-primary">{order.upi_reference}</span>).
+                      </>
+                    )}
                 </p>
                 {(order.customer_email || user?.email) && (
                   <div className="inline-flex items-center gap-2 mt-2 px-3.5 py-1.5 rounded-full bg-primary/10 text-primary text-xs font-medium">

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
-import { CheckCircle2, Package, MapPin, Plus, Bookmark, ArrowRight, ShieldCheck, UserCheck } from "lucide-react";
+import { CheckCircle2, Package, MapPin, Plus, Bookmark, ArrowRight, ShieldCheck, UserCheck, MessageSquare, Copy, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -16,6 +16,13 @@ import {
   isMumbaiAddress,
 } from "@/lib/delivery";
 import { CATALOG, variantLabel } from "@/lib/catalog";
+import { validateCoupon, redeemCoupon } from "@/lib/coupons";
+import {
+  buildWhatsAppOrderMessage,
+  whatsappLink,
+  googleMapsLink,
+  sendOrderEmailNotification,
+} from "@/lib/notify";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { z } from "zod";
@@ -36,7 +43,7 @@ export type SavedAddress = {
 };
 
 export default function CheckoutPage() {
-  const { items, subtotal, discount, couponCode, activeCoupon, isFreeDeliveryCoupon, applyCoupon, removeCoupon } = useCart();
+  const { items, subtotal, discount, couponCode, activeCoupon, isFreeDeliveryCoupon, applyCoupon, removeCoupon, clearCart } = useCart();
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
@@ -53,14 +60,38 @@ export default function CheckoutPage() {
   const [isEnteringNew, setIsEnteringNew] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [placedOrder, setPlacedOrder] = useState<{
+    id: string;
+    createdAt: string;
+    customerName: string;
+    customerPhone: string;
+    customerEmail: string | null;
+    deliveryAddress: string;
+    landmark: string | null;
+    pincode: string;
+    subtotal: number;
+    discount: number;
+    deliveryFee: number;
+    total: number;
+    couponCode: string;
+    upiReference: string;
+    items: {
+      product_name: string;
+      quantity: number;
+      price_inr: number;
+      line_total_inr: number;
+      variant: string;
+      pack_items: string[];
+    }[];
+  } | null>(null);
   const paymentMethod = "razorpay";
 
-  // Redirect if cart is truly empty (after auth resolves)
+  // Redirect if cart is truly empty (after auth resolves and not showing confirmed free order)
   useEffect(() => {
-    if (!authLoading && items.length === 0) {
+    if (!authLoading && items.length === 0 && !placedOrder) {
       navigate("/cart");
     }
-  }, [authLoading, items, navigate]);
+  }, [authLoading, items, placedOrder, navigate]);
 
   // Load saved addresses from localStorage and previous Supabase orders
   const loadAddresses = useCallback(async () => {
@@ -158,13 +189,17 @@ export default function CheckoutPage() {
   const isMumbai = isMumbaiAddress(cleanPin, address);
   const deliveryThreshold = isMumbai ? 1000 : 2000;
   const rawDeliveryFee = computeDeliveryFee(subtotal, cleanPin, address);
-  // Free delivery coupon is active if coupon grants free delivery or DELIVERYONUS under threshold
+  const isFullDiscountCoupon = Boolean(activeCoupon && activeCoupon.discount_percent >= 100);
+  // Free delivery coupon is active if coupon grants free delivery, 100% off, or DELIVERYONUS under threshold
   const isFreeDeliveryCouponEffective =
     isFreeDeliveryCoupon ||
+    isFullDiscountCoupon ||
     (couponCode.toUpperCase() === "DELIVERYONUS" &&
       ((isMumbai && subtotal < 1000) || (!isMumbai && subtotal < 2000)));
   const deliveryFee = isFreeDeliveryCouponEffective ? 0 : rawDeliveryFee;
-  const total = subtotal - discount + deliveryFee;
+  const effectiveDiscount = isFullDiscountCoupon ? subtotal : discount;
+  const total = Math.max(0, subtotal - effectiveDiscount + deliveryFee);
+  const isZeroTotalOrder = total <= 0;
   const amountToFree = isFreeDeliveryCouponEffective ? 0 : Math.max(0, deliveryThreshold - subtotal);
 
   const handleProceed = async () => {
@@ -188,6 +223,14 @@ export default function CheckoutPage() {
     if (!isPinValid) {
       toast.error("Please enter a valid 6-digit Indian pincode");
       return;
+    }
+
+    if (couponCode) {
+      const check = validateCoupon(couponCode, subtotal, { pincode: cleanPin, address });
+      if (!check.valid) {
+        toast.error(check.error || "Applied coupon is no longer valid.");
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -223,11 +266,14 @@ export default function CheckoutPage() {
     // Coordinates default to Matunga Store fallback coordinates to satisfy schema NOT NULL constraints
     const lat = STORE.lat;
     const lng = STORE.lng;
+    const freeCouponRef = couponCode
+      ? `COUPON-${couponCode.trim().toUpperCase()}`
+      : "COUPON-100-FREE";
 
     const orderPayload: any = {
       user_id: user.id,
-      status: "pending_payment",
-      subtotal_inr: subtotal - discount,
+      status: isZeroTotalOrder ? "paid" : "pending_payment",
+      subtotal_inr: Math.max(0, subtotal - effectiveDiscount),
       delivery_fee_inr: deliveryFee,
       total_inr: total,
       delivery_address: address.trim(),
@@ -239,9 +285,10 @@ export default function CheckoutPage() {
       customer_name: name.trim(),
       customer_phone: phone.trim(),
       customer_email: user.email?.trim() || null,
-      payment_method: paymentMethod,
+      payment_method: isZeroTotalOrder ? "free_coupon" : paymentMethod,
       coupon_code: couponCode || null,
-      discount_inr: discount || 0,
+      discount_inr: effectiveDiscount || 0,
+      ...(isZeroTotalOrder ? { upi_reference: freeCouponRef } : {}),
     };
 
     let orderRes = await supabase.from("orders").insert(orderPayload).select("id").single();
@@ -261,7 +308,7 @@ export default function CheckoutPage() {
     }
 
     // Always persist coupon code with order ID so Pay.tsx can redeem it on payment
-    if (couponCode) {
+    if (couponCode && !isZeroTotalOrder) {
       localStorage.setItem(`fomo_order_coupon_${order.id}`, couponCode);
     }
 
@@ -285,10 +332,244 @@ export default function CheckoutPage() {
       return;
     }
 
+    // 100% Off / ₹0 Total Order -> Redeem coupon, clear cart, notify, and confirm directly (NO Razorpay!)
+    if (isZeroTotalOrder) {
+      const confirmedSnapshot = {
+        id: order.id,
+        createdAt: new Date().toISOString(),
+        customerName: name.trim(),
+        customerPhone: phone.trim(),
+        customerEmail: user.email?.trim() || null,
+        deliveryAddress: address.trim(),
+        landmark: landmark.trim() || null,
+        pincode: cleanPin,
+        subtotal: Math.max(0, subtotal - effectiveDiscount),
+        discount: effectiveDiscount,
+        deliveryFee: 0,
+        total: 0,
+        couponCode: couponCode ? couponCode.trim().toUpperCase() : "",
+        upiReference: freeCouponRef,
+        items: orderItems.map((it) => ({
+          product_name: it.product_name,
+          quantity: it.quantity,
+          price_inr: it.price_inr,
+          line_total_inr: it.line_total_inr,
+          variant: it.variant,
+          pack_items: it.pack_items,
+        })),
+      };
+
+      if (couponCode) {
+        try {
+          const accountName =
+            user?.user_metadata?.full_name ||
+            user?.user_metadata?.name ||
+            name.trim() ||
+            user?.email?.split("@")[0] ||
+            "Customer";
+          await redeemCoupon(couponCode, {
+            orderId: order.id,
+            userId: user.id,
+            accountName,
+            accountEmail: user.email?.trim() || "",
+            customerName: name.trim(),
+            customerPhone: phone.trim(),
+            deliveryAddress: address.trim(),
+            pincode: cleanPin,
+            discountInr: effectiveDiscount,
+            subtotalInr: Math.max(0, subtotal - effectiveDiscount),
+            totalInr: 0,
+            items: orderItems.map((it) => ({
+              product_name: it.product_name,
+              quantity: it.quantity,
+              line_total_inr: it.line_total_inr,
+              variant: it.variant,
+              pack_items: it.pack_items,
+            })),
+          });
+        } catch (err) {
+          console.warn("Could not redeem coupon:", err);
+        }
+      }
+
+      setPlacedOrder(confirmedSnapshot);
+      await clearCart();
+      setSubmitting(false);
+
+      toast.success("🎉 Order placed directly! 100% discount applied — no payment required.");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+
+      sendOrderEmailNotification({
+        order_id: confirmedSnapshot.id,
+        customer_name: confirmedSnapshot.customerName,
+        customer_phone: confirmedSnapshot.customerPhone,
+        customer_email: confirmedSnapshot.customerEmail,
+        delivery_address: confirmedSnapshot.deliveryAddress,
+        landmark: confirmedSnapshot.landmark,
+        pincode: confirmedSnapshot.pincode,
+        delivery_distance_km: 0,
+        maps_url: googleMapsLink(lat, lng),
+        subtotal_inr: confirmedSnapshot.subtotal,
+        delivery_fee_inr: 0,
+        total_inr: 0,
+        payment_id: confirmedSnapshot.couponCode
+          ? `100% OFF COUPON (${confirmedSnapshot.couponCode})`
+          : "100% OFF COUPON",
+        items: confirmedSnapshot.items,
+      }).catch((err) => console.error("Auto email dispatch error:", err));
+
+      return;
+    }
+
+    // Paid Order -> Redirect to Razorpay payment page
     // NOTE: Cart is NOT cleared here! It is only cleared upon confirmed payment in Pay.tsx.
     setSubmitting(false);
     navigate(`/pay/${order.id}`);
   };
+
+  if (placedOrder) {
+    const buildReceiptMsg = () =>
+      buildWhatsAppOrderMessage({
+        orderId: placedOrder.id,
+        customerName: placedOrder.customerName,
+        customerPhone: placedOrder.customerPhone,
+        address: placedOrder.deliveryAddress,
+        landmark: placedOrder.landmark,
+        pincode: placedOrder.pincode,
+        mapsUrl: googleMapsLink(STORE.lat, STORE.lng),
+        distanceKm: 0,
+        subtotal: placedOrder.subtotal,
+        deliveryFee: 0,
+        total: 0,
+        paymentStatus: placedOrder.couponCode
+          ? `Confirmed (Coupon ${placedOrder.couponCode} · 100% Off)`
+          : "Confirmed (100% Off Coupon)",
+        upiReference: placedOrder.upiReference,
+        createdAt: placedOrder.createdAt,
+        items: placedOrder.items.map((it) => ({
+          name: it.product_name,
+          quantity: it.quantity,
+          lineTotal: it.line_total_inr,
+          variant: it.variant,
+          packItems: it.pack_items,
+        })),
+      });
+
+    return (
+      <div className="min-h-screen bg-background">
+        <Navbar />
+        <div className="pt-32 pb-16 section-container max-w-2xl mx-auto">
+          <motion.div
+            initial={{ opacity: 0, y: 20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="bg-card border border-primary/30 rounded-3xl p-6 sm:p-8 text-center shadow-xl"
+          >
+            <div className="flex flex-col items-center mb-6">
+              <div className="w-16 h-16 rounded-full bg-primary/15 flex items-center justify-center mb-3">
+                <CheckCircle2 className="w-10 h-10 text-primary" />
+              </div>
+              <Badge className="mb-2 bg-emerald-600 text-white font-bold">
+                <Sparkles className="w-3 h-3 mr-1" />
+                {placedOrder.couponCode
+                  ? `Coupon ${placedOrder.couponCode} • 100% Off`
+                  : "100% Off Free Order"}
+              </Badge>
+              <h1 className="font-display text-3xl sm:text-4xl text-foreground">
+                Order <span className="text-gradient">Confirmed!</span>
+              </h1>
+              <p className="text-muted-foreground text-sm mt-2 max-w-md">
+                Order <span className="font-mono font-bold text-foreground">#{placedOrder.id.slice(0, 8)}</span>{" "}
+                has been placed directly without payment. Total payable: <strong className="text-primary">₹0.00</strong>.
+              </p>
+              {placedOrder.customerEmail && (
+                <div className="inline-flex items-center gap-2 mt-3 px-3.5 py-1.5 rounded-full bg-primary/10 text-primary text-xs font-medium">
+                  Confirmation email queued for {placedOrder.customerEmail}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-background/60 border border-border/60 rounded-2xl p-4 sm:p-5 text-left space-y-3 mb-6">
+              <h3 className="font-display text-lg border-b border-border/50 pb-2">
+                Order Details
+              </h3>
+              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                {placedOrder.items.map((it, idx) => (
+                  <div key={idx} className="text-sm">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-foreground font-medium">
+                        {it.product_name} × {it.quantity}
+                      </span>
+                      <span className="text-muted-foreground font-semibold">
+                        ₹{it.line_total_inr.toFixed(2)}
+                      </span>
+                    </div>
+                    {it.pack_items && it.pack_items.length > 0 && (
+                      <p className="text-[11px] text-primary/80 pl-2 mt-0.5">
+                        ↳ {it.pack_items.join(", ")}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="border-t border-border/50 pt-2 space-y-1 text-xs">
+                <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-semibold">
+                  <span>100% Off Coupon Discount ({placedOrder.couponCode || "FREE"})</span>
+                  <span>-₹{placedOrder.discount.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Delivery ({placedOrder.deliveryAddress}, PIN {placedOrder.pincode})</span>
+                  <span>FREE</span>
+                </div>
+              </div>
+              <div className="border-t border-border/50 pt-2 flex justify-between font-display text-xl text-gradient">
+                <span>Grand Total</span>
+                <span>₹0.00</span>
+              </div>
+            </div>
+
+            <div className="bg-[#25D366]/10 border border-[#25D366]/30 rounded-2xl p-4 text-left mb-6">
+              <p className="font-display text-base text-foreground font-semibold">
+                Share Order Confirmation on WhatsApp
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5 mb-3">
+                Send your order summary directly to Food On The Move for faster dispatch updates.
+              </p>
+              <div className="grid sm:grid-cols-2 gap-2">
+                <Button
+                  variant="hero"
+                  className="w-full bg-[#25D366] hover:bg-[#20ba56] text-white border-none py-4 flex items-center justify-center gap-2 font-medium"
+                  onClick={() => window.open(whatsappLink(buildReceiptMsg()), "_blank", "noopener")}
+                >
+                  <MessageSquare className="w-4 h-4 fill-white shrink-0" />
+                  Send to WhatsApp
+                </Button>
+                <Button
+                  variant="outline"
+                  className="w-full border-[#25D366]/40 hover:bg-[#25D366]/10 py-4 flex items-center justify-center gap-2"
+                  onClick={() => {
+                    navigator.clipboard.writeText(buildReceiptMsg());
+                    toast.success("Order summary copied!");
+                  }}
+                >
+                  <Copy className="w-4 h-4 shrink-0" />
+                  Copy Receipt
+                </Button>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <Button variant="hero" className="w-full" onClick={() => navigate("/orders")}>
+                View My Orders
+              </Button>
+              <Button variant="outline" className="w-full" onClick={() => navigate("/")}>
+                Back to Home
+              </Button>
+            </div>
+          </motion.div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -648,10 +929,10 @@ export default function CheckoutPage() {
                 <span className="text-muted-foreground">Subtotal</span>
                 <span>₹{subtotal.toFixed(2)}</span>
               </div>
-              {discount > 0 && (
+              {effectiveDiscount > 0 && (
                 <div className="flex justify-between text-primary font-medium">
                   <span>Discount ({couponCode})</span>
-                  <span>-₹{discount.toFixed(2)}</span>
+                  <span>-₹{effectiveDiscount.toFixed(2)}</span>
                 </div>
               )}
               <div className="flex justify-between">
@@ -685,16 +966,22 @@ export default function CheckoutPage() {
               disabled={submitting}
             >
               {submitting ? (
-                "Creating Order..."
+                isZeroTotalOrder ? "Placing Order..." : "Creating Order..."
               ) : !user ? (
-                "Sign In to Pay"
+                isZeroTotalOrder ? "Sign In to Place Order" : "Sign In to Pay"
+              ) : isZeroTotalOrder ? (
+                `Place Order Directly · ₹0.00`
               ) : (
                 `Proceed to Payment · ₹${total.toFixed(2)}`
               )}
             </Button>
             <div className="flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground text-center mt-3">
               <ShieldCheck className="w-3.5 h-3.5 text-primary" />
-              <span>Razorpay 256-bit Secure UPI, Cards, Netbanking</span>
+              <span>
+                {isZeroTotalOrder
+                  ? "100% Off Coupon Applied — No payment required"
+                  : "Razorpay 256-bit Secure UPI, Cards, Netbanking"}
+              </span>
             </div>
           </div>
         </div>

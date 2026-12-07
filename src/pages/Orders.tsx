@@ -153,6 +153,10 @@ export default function OrdersPage() {
                   {o.upi_reference && (
                     o.upi_reference.startsWith("pay_") ? (
                       <p className="text-xs text-muted-foreground font-semibold text-primary">Razorpay ID: {o.upi_reference}</p>
+                    ) : o.upi_reference.startsWith("COUPON-") ? (
+                      <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                        Confirmed via 100% Off Coupon: {o.upi_reference.replace("COUPON-", "")}
+                      </p>
                     ) : o.upi_reference.startsWith("data:image/") ? (
                       <p className="text-xs text-muted-foreground">Payment Screenshot Uploaded</p>
                     ) : (
