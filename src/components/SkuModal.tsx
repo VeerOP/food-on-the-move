@@ -16,6 +16,9 @@ import {
   Utensils,
   Sparkles,
   Link as LinkIcon,
+  Camera,
+  ScanLine,
+  Eye,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -33,6 +36,7 @@ import { toast } from "sonner";
 import { Product, ProductNutritionFact } from "@/lib/products";
 import { uploadProductImage } from "@/lib/inventory";
 import { ProductCategory } from "@/lib/catalog";
+import { extractNutritionFromImage } from "@/lib/nutritionOcr";
 
 interface SkuModalProps {
   isOpen: boolean;
@@ -93,6 +97,40 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
 
   // Nutrition Facts
   const [nutritionFacts, setNutritionFacts] = useState<ProductNutritionFact[]>(DEFAULT_NUTRITION);
+  const [isScanningNutrition, setIsScanningNutrition] = useState(false);
+  const [scanProgress, setScanProgress] = useState(0);
+  const [scanStatusLabel, setScanStatusLabel] = useState("");
+  const [scanPreviewUrl, setScanPreviewUrl] = useState<string | null>(null);
+  const [scanRawText, setScanRawText] = useState<string>("");
+  const [showRawScanText, setShowRawScanText] = useState(false);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [mergeScanMode, setMergeScanMode] = useState(false);
+  const nutritionFileInputRef = useRef<HTMLInputElement>(null);
+  const nutritionCameraInputRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const stopCameraStream = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setIsCameraOpen(false);
+  };
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== "nutrition") {
+      stopCameraStream();
+    }
+  }, [isOpen, activeTab]);
+
+  useEffect(() => {
+    return () => {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setMounted(true);
@@ -166,6 +204,12 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
       setNutritionFacts(DEFAULT_NUTRITION);
     }
     setActiveTab("basic");
+    setScanPreviewUrl(null);
+    setScanRawText("");
+    setShowRawScanText(false);
+    setScanProgress(0);
+    setScanStatusLabel("");
+    stopCameraStream();
   }, [product, isOpen]);
 
   // Auto-generate slug from name in create mode
@@ -266,6 +310,117 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
     setNutritionFacts((prev) => prev.filter((_, i) => i !== idx));
   };
 
+  const processNutritionImage = async (blob: Blob) => {
+    setIsScanningNutrition(true);
+    setScanProgress(5);
+    setScanStatusLabel("Preparing image...");
+    setScanRawText("");
+
+    try {
+      const previewUrl = URL.createObjectURL(blob);
+      setScanPreviewUrl((prev) => {
+        if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+        return previewUrl;
+      });
+
+      const result = await extractNutritionFromImage(blob, (pct, label) => {
+        setScanProgress(pct);
+        setScanStatusLabel(label);
+      });
+
+      setScanRawText(result.rawText);
+
+      if (result.facts.length === 0) {
+        toast.warning(
+          "Could not detect clear nutrient rows. Try a closer, well-lit photo of the Nutrition Facts box."
+        );
+        setShowRawScanText(true);
+        return;
+      }
+
+      setNutritionFacts((prev) => {
+        if (!mergeScanMode) {
+          return result.facts;
+        }
+        const map = new Map<string, ProductNutritionFact>();
+        prev.forEach((row) => {
+          if (row.nutrient.trim()) {
+            map.set(row.nutrient.trim().toLowerCase(), row);
+          }
+        });
+        result.facts.forEach((scanned) => {
+          map.set(scanned.nutrient.trim().toLowerCase(), scanned);
+        });
+        return Array.from(map.values());
+      });
+
+      toast.success(
+        `Autofilled ${result.facts.length} nutrient${result.facts.length === 1 ? "" : "s"} from label!`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to scan nutrition label");
+    } finally {
+      setIsScanningNutrition(false);
+    }
+  };
+
+  const handleNutritionFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please select an image file (JPG, PNG, WEBP)");
+      return;
+    }
+    await processNutritionImage(file);
+    e.target.value = "";
+  };
+
+  const handleOpenCamera = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      nutritionCameraInputRef.current?.click();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 } },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setIsCameraOpen(true);
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play();
+        }
+      }, 60);
+    } catch (err) {
+      console.warn("Webcam/camera access failed, falling back to file capture:", err);
+      nutritionCameraInputRef.current?.click();
+    }
+  };
+
+  const handleCaptureCameraFrame = async () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      toast.error("Camera is still initializing, please wait a moment.");
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    stopCameraStream();
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), "image/png", 0.95)
+    );
+    if (blob) {
+      await processNutritionImage(blob);
+    }
+  };
+
   // Submit
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -356,20 +511,13 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
     <AnimatePresence>
       <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
         {/* Backdrop */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+        <div
           onClick={onClose}
-          className="fixed inset-0 bg-black/70 backdrop-blur-md"
+          className="fixed inset-0 bg-black/75"
         />
 
         {/* Modal Window */}
-        <motion.div
-          initial={{ opacity: 0, scale: 0.95, y: 16 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.95, y: 16 }}
-          transition={{ duration: 0.2 }}
+        <div
           className="relative w-full max-w-3xl bg-card border border-border/70 rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden my-6 z-10 flex flex-col max-h-[90vh]"
         >
           {/* Header */}
@@ -850,6 +998,174 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
             {/* TAB 4: NUTRITION FACTS */}
             {activeTab === "nutrition" && (
               <div className="space-y-4">
+                {/* Scan / Upload Nutrition Label Card */}
+                <div className="rounded-2xl border border-primary/30 bg-gradient-to-br from-primary/5 via-background to-amber-500/5 p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <ScanLine className="w-4 h-4 text-primary" />
+                        <h3 className="text-xs sm:text-sm font-bold text-foreground">
+                          Scan or Upload Packet Nutrition Label
+                        </h3>
+                        <Badge variant="secondary" className="text-[10px] font-semibold">
+                          Auto-Fill
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        Upload or take a clear photo of the back-of-pack Nutrition Facts box to autofill all values automatically.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                      <input
+                        ref={nutritionFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleNutritionFileUpload}
+                        className="hidden"
+                      />
+                      <input
+                        ref={nutritionCameraInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        onChange={handleNutritionFileUpload}
+                        className="hidden"
+                      />
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={isScanningNutrition}
+                        onClick={() => nutritionFileInputRef.current?.click()}
+                        className="rounded-xl text-xs gap-1.5 border-primary/40 hover:bg-primary/10 cursor-pointer"
+                      >
+                        <UploadCloud className="w-3.5 h-3.5 text-primary" />
+                        Upload Photo
+                      </Button>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={isScanningNutrition}
+                        onClick={isCameraOpen ? stopCameraStream : handleOpenCamera}
+                        className="rounded-xl text-xs gap-1.5 font-semibold cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        {isCameraOpen ? "Close Camera" : "Scan with Camera"}
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Merge vs Replace Mode toggle */}
+                  <div className="flex items-center justify-between text-[11px] pt-1 border-t border-border/40 flex-wrap gap-2">
+                    <span className="text-muted-foreground">
+                      Tip: Crop or frame closely around the nutrition table for highest accuracy.
+                    </span>
+                    <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                      <Switch
+                        checked={mergeScanMode}
+                        onCheckedChange={setMergeScanMode}
+                      />
+                      <span className="font-medium text-foreground">
+                        {mergeScanMode ? "Merge with existing rows" : "Replace table on scan"}
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Live Camera Viewfinder */}
+                  {isCameraOpen && (
+                    <div className="rounded-xl overflow-hidden border border-primary/40 bg-black relative">
+                      <video
+                        ref={videoRef}
+                        autoPlay
+                        playsInline
+                        muted
+                        className="w-full max-h-64 object-contain mx-auto"
+                      />
+                      <div className="p-2.5 bg-card/90 backdrop-blur-sm flex items-center justify-between gap-2 border-t border-border/50">
+                        <span className="text-xs text-muted-foreground">
+                          Align the packet&apos;s Nutrition Facts table inside the frame
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            onClick={stopCameraStream}
+                            className="rounded-lg text-xs"
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            onClick={handleCaptureCameraFrame}
+                            className="rounded-lg text-xs font-bold gap-1.5"
+                          >
+                            <Camera className="w-3.5 h-3.5" />
+                            Capture &amp; Autofill
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Scan Progress & Preview */}
+                  {(isScanningNutrition || scanPreviewUrl) && (
+                    <div className="rounded-xl bg-background/80 border border-border/60 p-3 flex flex-col sm:flex-row items-start sm:items-center gap-3">
+                      {scanPreviewUrl && (
+                        <img
+                          src={scanPreviewUrl}
+                          alt="Scanned nutrition label"
+                          className="w-16 h-16 rounded-lg object-cover border border-border/70 shrink-0"
+                        />
+                      )}
+                      <div className="flex-1 min-w-0 w-full space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-foreground flex items-center gap-1.5">
+                            {isScanningNutrition ? (
+                              <RefreshCw className="w-3.5 h-3.5 animate-spin text-primary" />
+                            ) : (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                            )}
+                            {scanStatusLabel || "Label scanned"}
+                          </span>
+                          <span className="font-mono text-[11px] text-muted-foreground">
+                            {scanProgress}%
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-muted overflow-hidden">
+                          <div
+                            className="h-full bg-primary transition-all duration-300 rounded-full"
+                            style={{ width: `${scanProgress}%` }}
+                          />
+                        </div>
+                        {scanRawText && !isScanningNutrition && (
+                          <button
+                            type="button"
+                            onClick={() => setShowRawScanText((v) => !v)}
+                            className="text-[11px] text-primary hover:underline inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" />
+                            {showRawScanText ? "Hide raw scanned text" : "View raw scanned text"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {showRawScanText && scanRawText && (
+                    <Textarea
+                      readOnly
+                      rows={4}
+                      value={scanRawText}
+                      className="text-[11px] font-mono bg-background/90 border-border/60 rounded-xl"
+                    />
+                  )}
+                </div>
+
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="text-xs font-semibold text-foreground">Nutrition Information per 100g</h3>
@@ -959,7 +1275,7 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
               </Button>
             </div>
           </div>
-        </motion.div>
+        </div>
       </div>
     </AnimatePresence>,
     document.body

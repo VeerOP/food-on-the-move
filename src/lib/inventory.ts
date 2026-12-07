@@ -46,9 +46,37 @@ let cachedInventory: InventoryState = Object.entries(INITIAL_STOCK).reduce((acc,
 }, {} as InventoryState);
 
 const listeners = new Set<(inv: InventoryState) => void>();
+let inFlightInventoryFetch: Promise<void> | null = null;
+let hasFetchedInventoryOnce = false;
+let lastLocalInventoryWriteAt = 0;
+let inventoryRealtimeTimer: ReturnType<typeof setTimeout> | null = null;
 
 function notifyListeners() {
   listeners.forEach((fn) => fn(cachedInventory));
+}
+
+export function syncInventoryBatch(
+  entries: Array<{
+    slug: string;
+    initial_stock?: number;
+    sold_stock?: number;
+    price_inr?: number | null;
+    images?: string[] | null;
+  }>
+) {
+  if (entries.length === 0) return;
+  const next: InventoryState = { ...cachedInventory };
+  for (const item of entries) {
+    const existing = next[item.slug];
+    const initial = item.initial_stock !== undefined ? Math.max(0, item.initial_stock) : (existing?.initial ?? 50);
+    const sold = item.sold_stock !== undefined ? Math.max(0, item.sold_stock) : (existing?.sold ?? 0);
+    const available = Math.max(0, initial - sold);
+    const price_inr = item.price_inr !== undefined ? item.price_inr : (existing?.price_inr ?? null);
+    const images = item.images !== undefined ? item.images : (existing?.images ?? null);
+    next[item.slug] = { initial, sold, available, price_inr, images };
+  }
+  cachedInventory = next;
+  notifyListeners();
 }
 
 export function syncInventoryEntry(
@@ -60,28 +88,13 @@ export function syncInventoryEntry(
     images?: string[] | null;
   }
 ) {
-  const existing = cachedInventory[slug];
-  const initial = entry.initial_stock !== undefined ? Math.max(0, entry.initial_stock) : (existing?.initial ?? 50);
-  const sold = entry.sold_stock !== undefined ? Math.max(0, entry.sold_stock) : (existing?.sold ?? 0);
-  const available = Math.max(0, initial - sold);
-  const price_inr = entry.price_inr !== undefined ? entry.price_inr : (existing?.price_inr ?? null);
-  const images = entry.images !== undefined ? entry.images : (existing?.images ?? null);
-
-  cachedInventory = {
-    ...cachedInventory,
-    [slug]: {
-      initial,
-      sold,
-      available,
-      price_inr,
-      images,
-    },
-  };
-  notifyListeners();
+  lastLocalInventoryWriteAt = Date.now();
+  syncInventoryBatch([{ slug, ...entry }]);
 }
 
 export function removeInventoryEntry(slug: string) {
   if (slug in cachedInventory) {
+    lastLocalInventoryWriteAt = Date.now();
     const next = { ...cachedInventory };
     delete next[slug];
     cachedInventory = next;
@@ -99,7 +112,9 @@ async function syncFieldsToProductsTable(
       .update({ ...fields, updated_at: new Date().toISOString() })
       .eq("slug", slug);
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("fomo_products_sync_requested"));
+      window.dispatchEvent(
+        new CustomEvent("fomo_products_local_patch", { detail: { slug, fields } })
+      );
     }
   } catch (err) {
     console.warn("Could not mirror inventory update to products table:", err);
@@ -123,41 +138,52 @@ registerDynamicImagesGetter((slug: string) => {
   return undefined;
 });
 
-export async function fetchInventory() {
-  try {
-    const { data, error } = await supabase
-      .from("product_inventory" as any)
-      .select("product_slug, initial_stock, sold_stock, price_inr, images");
-
-    if (!error && data && Array.isArray(data)) {
-      const next: InventoryState = { ...cachedInventory };
-      data.forEach((row: any) => {
-        const initial = Number(row.initial_stock ?? INITIAL_STOCK[row.product_slug] ?? 0);
-        const sold = Number(row.sold_stock ?? 0);
-        const price_inr = row.price_inr != null ? Number(row.price_inr) : null;
-        let images: string[] | null = null;
-        if (Array.isArray(row.images)) {
-          images = row.images.filter((img: any) => typeof img === "string" && img.trim().length > 0);
-        }
-        next[row.product_slug] = {
-          initial,
-          sold,
-          available: Math.max(0, initial - sold),
-          price_inr,
-          images,
-        };
-      });
-      cachedInventory = next;
-      notifyListeners();
-    }
-  } catch (err) {
-    console.warn("Inventory fetch warning:", err);
+export async function fetchInventory(force = false) {
+  if (inFlightInventoryFetch && !force) {
+    return inFlightInventoryFetch;
   }
+  const run = (async () => {
+    try {
+      const { data, error } = await supabase
+        .from("product_inventory" as any)
+        .select("product_slug, initial_stock, sold_stock, price_inr, images");
+
+      if (!error && data && Array.isArray(data)) {
+        hasFetchedInventoryOnce = true;
+        const next: InventoryState = { ...cachedInventory };
+        data.forEach((row: any) => {
+          const initial = Number(row.initial_stock ?? INITIAL_STOCK[row.product_slug] ?? 0);
+          const sold = Number(row.sold_stock ?? 0);
+          const price_inr = row.price_inr != null ? Number(row.price_inr) : null;
+          let images: string[] | null = null;
+          if (Array.isArray(row.images)) {
+            images = row.images.filter((img: any) => typeof img === "string" && img.trim().length > 0);
+          }
+          next[row.product_slug] = {
+            initial,
+            sold,
+            available: Math.max(0, initial - sold),
+            price_inr,
+            images,
+          };
+        });
+        cachedInventory = next;
+        notifyListeners();
+      }
+    } catch (err) {
+      console.warn("Inventory fetch warning:", err);
+    } finally {
+      inFlightInventoryFetch = null;
+    }
+  })();
+
+  inFlightInventoryFetch = run;
+  return run;
 }
 
-// Initial fetch & subscribe to real-time updates
+// Initial fetch & subscribe to debounced real-time updates
 if (typeof window !== "undefined") {
-  fetchInventory();
+  void fetchInventory();
 
   supabase
     .channel("inventory_realtime_channel")
@@ -165,7 +191,11 @@ if (typeof window !== "undefined") {
       "postgres_changes",
       { event: "*", schema: "public", table: "product_inventory" },
       () => {
-        fetchInventory();
+        if (Date.now() - lastLocalInventoryWriteAt < 1200) return;
+        if (inventoryRealtimeTimer) clearTimeout(inventoryRealtimeTimer);
+        inventoryRealtimeTimer = setTimeout(() => {
+          void fetchInventory(true);
+        }, 200);
       }
     )
     .subscribe();
@@ -222,7 +252,9 @@ export function useInventory() {
   useEffect(() => {
     setInventory(cachedInventory);
     listeners.add(setInventory);
-    fetchInventory();
+    if (!hasFetchedInventoryOnce && !inFlightInventoryFetch) {
+      void fetchInventory();
+    }
     return () => {
       listeners.delete(setInventory);
     };
@@ -349,6 +381,7 @@ export async function updateProductImages(
       return { success: false, error: error.message };
     }
 
+    lastLocalInventoryWriteAt = Date.now();
     cachedInventory = {
       ...cachedInventory,
       [slug]: {
@@ -360,7 +393,7 @@ export async function updateProductImages(
       },
     };
     notifyListeners();
-    await syncFieldsToProductsTable(slug, {
+    void syncFieldsToProductsTable(slug, {
       images,
       ...(images.length > 0 ? { main_image: images[0] } : {}),
     });
@@ -403,6 +436,7 @@ export async function updateProductStock(
       return { success: false, error: error.message };
     }
 
+    lastLocalInventoryWriteAt = Date.now();
     cachedInventory = {
       ...cachedInventory,
       [slug]: {
@@ -414,7 +448,7 @@ export async function updateProductStock(
       },
     };
     notifyListeners();
-    await syncFieldsToProductsTable(slug, {
+    void syncFieldsToProductsTable(slug, {
       initial_stock: newInitial,
       sold_stock: currentSold,
       is_sold_out: newAvailableStock <= 0,
@@ -455,6 +489,7 @@ export async function updateProductMRP(
       return { success: false, error: error.message };
     }
 
+    lastLocalInventoryWriteAt = Date.now();
     cachedInventory = {
       ...cachedInventory,
       [slug]: {
@@ -466,7 +501,7 @@ export async function updateProductMRP(
       },
     };
     notifyListeners();
-    await syncFieldsToProductsTable(slug, {
+    void syncFieldsToProductsTable(slug, {
       price: validMRP,
     });
     return { success: true };
@@ -508,6 +543,7 @@ export async function setProductStockDirect(
       return { success: false, error: error.message };
     }
 
+    lastLocalInventoryWriteAt = Date.now();
     const available = Math.max(0, validInitial - validSold);
     cachedInventory = {
       ...cachedInventory,
@@ -520,7 +556,7 @@ export async function setProductStockDirect(
       },
     };
     notifyListeners();
-    await syncFieldsToProductsTable(slug, {
+    void syncFieldsToProductsTable(slug, {
       initial_stock: validInitial,
       sold_stock: validSold,
       is_sold_out: available <= 0,

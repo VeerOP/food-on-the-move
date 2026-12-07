@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { Navbar } from "@/components/Navbar";
@@ -332,22 +332,35 @@ export default function AdminPage() {
     toast.success(`Status updated to ${STATUS_LABEL[status]}`);
   };
 
-  const visible = filter === "all" ? orders : orders.filter((o) => o.status === filter);
+  const visible = useMemo(
+    () => (filter === "all" ? orders : orders.filter((o) => o.status === filter)),
+    [orders, filter]
+  );
+
+  const dynamicProductBySlug = useMemo(() => {
+    const map = new Map<string, Product>();
+    dynamicProducts.forEach((p) => map.set(p.slug, p));
+    return map;
+  }, [dynamicProducts]);
 
   // Helper to extract stock numbers for any catalog product
-  const getProductStock = (slug: string) => {
-    const inv = inventory[slug];
-    const cat = CATALOG[slug];
-    const dyn = dynamicProducts.find((p) => p.slug === slug);
-    const initial = inv?.initial ?? (dyn?.initial_stock ?? (typeof cat?.stock === "number" ? cat.stock : cat?.isSoldOut ? 0 : 50));
-    const sold = inv?.sold ?? (dyn?.sold_stock ?? 0);
-    const available = inv ? inv.available : (dyn ? dyn.available_stock : Math.max(0, initial - sold));
-    const isOut = inv ? inv.available <= 0 : (dyn ? dyn.available_stock <= 0 : !!cat?.isSoldOut);
-    return { initial, sold, available, isOut };
-  };
+  const getProductStock = useCallback(
+    (slug: string) => {
+      const inv = inventory[slug];
+      const cat = CATALOG[slug];
+      const dyn = dynamicProductBySlug.get(slug);
+      const initial = inv?.initial ?? (dyn?.initial_stock ?? (typeof cat?.stock === "number" ? cat.stock : cat?.isSoldOut ? 0 : 50));
+      const sold = inv?.sold ?? (dyn?.sold_stock ?? 0);
+      const available = inv ? inv.available : (dyn ? dyn.available_stock : Math.max(0, initial - sold));
+      const isOut = inv ? inv.available <= 0 : (dyn ? dyn.available_stock <= 0 : !!cat?.isSoldOut);
+      return { initial, sold, available, isOut };
+    },
+    [inventory, dynamicProductBySlug]
+  );
 
-  const allProducts = dynamicProducts.length > 0
-    ? dynamicProducts.map((p) => ({
+  const allProducts = useMemo(() => {
+    if (dynamicProducts.length > 0) {
+      return dynamicProducts.map((p) => ({
         slug: p.slug,
         name: p.name,
         tagline: p.tagline,
@@ -358,41 +371,63 @@ export default function AdminPage() {
         isHamper: Boolean(p.is_hamper),
         isSoldOut: Boolean(p.is_sold_out || p.available_stock <= 0),
         stock: p.available_stock,
-        raw: p,
-      }))
-    : Object.values(CATALOG).map((p) => ({ ...p, raw: null as Product | null }));
+        raw: p as Product | null,
+      }));
+    }
+    return Object.values(CATALOG).map((p) => ({ ...p, raw: null as Product | null }));
+  }, [dynamicProducts]);
 
-  // Inventory Summary Stats
-  const totalProductsCount = allProducts.length;
-  const inStockCount = allProducts.filter((p) => getProductStock(p.slug).available > 3).length;
-  const lowStockCount = allProducts.filter((p) => {
-    const a = getProductStock(p.slug).available;
-    return a > 0 && a <= 3;
-  }).length;
-  const soldOutCount = allProducts.filter((p) => getProductStock(p.slug).available <= 0).length;
+  // Inventory Summary Stats (single pass)
+  const { totalProductsCount, inStockCount, lowStockCount, soldOutCount } = useMemo(() => {
+    let inStock = 0;
+    let low = 0;
+    let soldOut = 0;
+    for (const p of allProducts) {
+      const a = getProductStock(p.slug).available;
+      if (a <= 0) soldOut++;
+      else if (a <= 3) low++;
+      else inStock++;
+    }
+    return {
+      totalProductsCount: allProducts.length,
+      inStockCount: inStock,
+      lowStockCount: low,
+      soldOutCount: soldOut,
+    };
+  }, [allProducts, getProductStock]);
 
   // Filtered Products for Inventory View
-  const filteredProducts = allProducts.filter((p) => {
-    const { available } = getProductStock(p.slug);
+  const filteredProducts = useMemo(() => {
+    const q = inventorySearch.trim().toLowerCase();
+    return allProducts.filter((p) => {
+      const { available } = getProductStock(p.slug);
+      if (q) {
+        const matchName = p.name.toLowerCase().includes(q);
+        const matchSlug = p.slug.toLowerCase().includes(q);
+        const matchCategory = p.category.toLowerCase().includes(q);
+        if (!matchName && !matchSlug && !matchCategory) return false;
+      }
+      if (inventoryCategory !== "all" && p.category !== inventoryCategory) {
+        return false;
+      }
+      if (inventoryStatus === "in_stock" && available <= 3) return false;
+      if (inventoryStatus === "low_stock" && (available <= 0 || available > 3)) return false;
+      if (inventoryStatus === "sold_out" && available > 0) return false;
+      return true;
+    });
+  }, [allProducts, getProductStock, inventorySearch, inventoryCategory, inventoryStatus]);
 
-    if (inventorySearch.trim()) {
-      const q = inventorySearch.toLowerCase();
-      const matchName = p.name.toLowerCase().includes(q);
-      const matchSlug = p.slug.toLowerCase().includes(q);
-      const matchCategory = p.category.toLowerCase().includes(q);
-      if (!matchName && !matchSlug && !matchCategory) return false;
+  // Pre-indexed Coupon Redemptions by coupon code
+  const redemptionsByCoupon = useMemo(() => {
+    const map = new Map<string, CouponRedemption[]>();
+    for (const r of redemptions) {
+      const key = r.coupon_code.toUpperCase();
+      const arr = map.get(key);
+      if (arr) arr.push(r);
+      else map.set(key, [r]);
     }
-
-    if (inventoryCategory !== "all" && p.category !== inventoryCategory) {
-      return false;
-    }
-
-    if (inventoryStatus === "in_stock" && available <= 3) return false;
-    if (inventoryStatus === "low_stock" && (available <= 0 || available > 3)) return false;
-    if (inventoryStatus === "sold_out" && available > 0) return false;
-
-    return true;
-  });
+    return map;
+  }, [redemptions]);
 
   // SKU Management Handlers
   const handleOpenAddSkuModal = () => {
@@ -456,7 +491,6 @@ export default function AdminPage() {
         const res = await updateProduct(data.slug, data);
         if (res.success) {
           toast.success(`SKU "${data.name || data.slug}" updated successfully!`);
-          await refreshInventory();
           return true;
         } else {
           toast.error(res.error || "Failed to update SKU");
@@ -466,7 +500,6 @@ export default function AdminPage() {
         const res = await addProduct(data as any);
         if (res.success) {
           toast.success(`New SKU "${data.name}" added to catalog & stock!`);
-          await refreshInventory();
           return true;
         } else {
           toast.error(res.error || "Failed to add SKU");
@@ -882,10 +915,8 @@ export default function AdminPage() {
             ) : (
               <div className="space-y-4">
                 {visible.map((o) => (
-                  <motion.div
+                  <div
                     key={o.id}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
                     className="bg-card border border-border/50 rounded-2xl p-6 shadow-sm"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
@@ -1023,7 +1054,7 @@ export default function AdminPage() {
                         Chat with Buyer on WhatsApp
                       </Button>
                     </div>
-                  </motion.div>
+                  </div>
                 ))}
               </div>
             )}
@@ -1186,12 +1217,10 @@ export default function AdminPage() {
                   const hasCustomPhotos = Array.isArray(inventory[product.slug]?.images) && (inventory[product.slug]?.images?.length ?? 0) > 0;
 
                   return (
-                    <motion.div
+                    <div
                       key={product.slug}
-                      initial={{ opacity: 0, y: 8 }}
-                      animate={{ opacity: 1, y: 0 }}
                       className={cn(
-                        "bg-card border rounded-2xl p-4 sm:p-5 transition-all shadow-xs",
+                        "bg-card border rounded-2xl p-4 sm:p-5 transition-colors shadow-xs",
                         isOut
                           ? "border-destructive/30 bg-destructive/5"
                           : available <= 3
@@ -1528,7 +1557,7 @@ export default function AdminPage() {
                           )}
                         </div>
                       </div>
-                    </motion.div>
+                    </div>
                   );
                 })}
               </div>
@@ -1758,13 +1787,10 @@ export default function AdminPage() {
                   const isSavingThis = savingQuotaId === coupon.id;
 
                   return (
-                    <motion.div
+                    <div
                       key={coupon.id}
-                      layout
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
                       className={cn(
-                        "bg-card border rounded-2xl p-5 flex flex-col justify-between gap-4 transition-all shadow-sm",
+                        "bg-card border rounded-2xl p-5 flex flex-col justify-between gap-4 transition-colors shadow-sm",
                         !coupon.is_active
                           ? "border-border/40 opacity-75 bg-card/60"
                           : isDepleted
@@ -2017,9 +2043,7 @@ export default function AdminPage() {
 
                       {/* Redeemed By Summary Row */}
                       {(() => {
-                        const couponRedemptions = redemptions.filter(
-                          (r) => r.coupon_code.toUpperCase() === coupon.code.toUpperCase()
-                        );
+                        const couponRedemptions = redemptionsByCoupon.get(coupon.code.toUpperCase()) || [];
                         return (
                           <div className="rounded-xl bg-background/60 border border-border/50 p-3 flex items-center justify-between gap-3 flex-wrap text-xs">
                             <div className="min-w-0 flex-1">
@@ -2106,7 +2130,7 @@ export default function AdminPage() {
                           </Button>
                         </div>
                       </div>
-                    </motion.div>
+                    </div>
                   );
                 })}
               </div>

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { CATALOG, CatalogProduct, ProductCategory } from "@/lib/catalog";
-import { updateProductStock, updateProductMRP, updateProductImages, syncInventoryEntry, removeInventoryEntry } from "@/lib/inventory";
+import { updateProductStock, updateProductMRP, updateProductImages, syncInventoryEntry, syncInventoryBatch, removeInventoryEntry } from "@/lib/inventory";
 
 // Assets imports for built-in initial catalog
 import productCorn from "@/assets/product-corn-main.webp";
@@ -669,158 +669,209 @@ export function syncCatalogWithProducts(products: Product[]) {
 // Initial sync
 syncCatalogWithProducts(cachedProducts);
 
+let inFlightProductsFetch: Promise<Product[]> | null = null;
+let lastLocalProductWriteAt = 0;
+let productsRealtimeTimer: ReturnType<typeof setTimeout> | null = null;
+
 /**
  * Fetch products from Supabase table `public.products`
  * and synchronize with `public.product_inventory`
  * with automatic fallback to local storage
  */
-export async function fetchProducts(): Promise<Product[]> {
-  try {
-    const [prodRes, invRes] = await Promise.all([
-      supabase.from("products" as any).select("*").order("created_at", { ascending: false }),
-      supabase.from("product_inventory" as any).select("*"),
-    ]);
-
-    const { data, error } = prodRes;
-    const invMap = new Map<string, any>();
-    if (!invRes.error && Array.isArray(invRes.data)) {
-      invRes.data.forEach((invRow: any) => {
-        if (invRow?.product_slug) invMap.set(invRow.product_slug, invRow);
-      });
-    }
-
-    if (!error && Array.isArray(data)) {
-      isSupabaseOnline = true;
-      const rawDeleted = typeof window !== "undefined" ? localStorage.getItem(LOCAL_DELETED_KEY) : null;
-      const deletedSet = new Set<string>(rawDeleted ? JSON.parse(rawDeleted) : []);
-
-      const map = new Map<string, Product>();
-
-      // Base with defaults
-      DEFAULT_PRODUCTS.forEach((p) => {
-        if (!deletedSet.has(p.slug)) {
-          map.set(p.slug, { ...p });
-        }
-      });
-
-      // Overlay remote `products` database
-      data.forEach((row: any) => {
-        if (!row.slug) return;
-        if (row.is_deleted || deletedSet.has(row.slug)) {
-          map.delete(row.slug);
-          return;
-        }
-
-        const existing = map.get(row.slug);
-        const inv = invMap.get(row.slug);
-
-        // If product_inventory was updated more recently than products row, prefer its stock/price/images
-        const prodTime = row.updated_at ? new Date(row.updated_at).getTime() : 0;
-        const invTime = inv?.updated_at ? new Date(inv.updated_at).getTime() : 0;
-        const invIsNewer = inv && invTime > prodTime;
-
-        const initialStock = invIsNewer && inv.initial_stock != null
-          ? Number(inv.initial_stock)
-          : Number(row.initial_stock ?? existing?.initial_stock ?? 50);
-        const soldStock = invIsNewer && inv.sold_stock != null
-          ? Number(inv.sold_stock)
-          : Number(row.sold_stock ?? existing?.sold_stock ?? 0);
-        const availStock = Math.max(0, initialStock - soldStock);
-
-        let parsedImages: string[] = [];
-        if (Array.isArray(row.images)) {
-          parsedImages = row.images.filter((img: any) => typeof img === "string" && img.length > 0);
-        } else if (typeof row.images === "string") {
-          try {
-            parsedImages = JSON.parse(row.images);
-          } catch (e) {
-            console.warn("Failed to parse product images JSON:", e);
-          }
-        }
-        if (parsedImages.length === 0 && row.main_image) {
-          parsedImages = [row.main_image];
-        }
-
-        if (invIsNewer && Array.isArray(inv.images) && inv.images.length > 0) {
-          parsedImages = inv.images.filter((img: any) => typeof img === "string" && img.length > 0);
-        }
-
-        const resolvedPrice = invIsNewer && inv.price_inr != null && Number(inv.price_inr) > 0
-          ? Number(inv.price_inr)
-          : Number(row.price ?? existing?.price ?? 0);
-
-        const resolvedImages = parsedImages.length > 0 ? parsedImages : existing?.images || [];
-        const resolvedMainImage = resolvedImages[0] || String(row.main_image || existing?.image || "");
-
-        const productObj: Product = {
-          slug: String(row.slug),
-          name: String(row.name || existing?.name || row.slug),
-          tagline: String(row.tagline || existing?.tagline || ""),
-          description: String(row.description || existing?.description || ""),
-          price: resolvedPrice,
-          category: String(row.category || existing?.category || "puffs"),
-          image: resolvedMainImage,
-          images: resolvedImages,
-          initial_stock: initialStock,
-          sold_stock: soldStock,
-          available_stock: availStock,
-          moq: row.moq ? Number(row.moq) : existing?.moq,
-          is_hamper: Boolean(row.is_hamper ?? existing?.is_hamper),
-          is_sold_out: availStock <= 0,
-          is_active: row.is_active !== false,
-          is_custom: Boolean(row.is_custom || !existing),
-          main_ingredients: Array.isArray(row.main_ingredients) && row.main_ingredients.length > 0
-            ? row.main_ingredients
-            : existing?.main_ingredients || [],
-          full_ingredients: String(row.full_ingredients || existing?.full_ingredients || ""),
-          features: Array.isArray(row.features) && row.features.length > 0
-            ? row.features
-            : existing?.features || [],
-          nutrition_facts: Array.isArray(row.nutrition_facts) && row.nutrition_facts.length > 0
-            ? row.nutrition_facts
-            : existing?.nutrition_facts || [],
-          benefits: Array.isArray(row.benefits) && row.benefits.length > 0
-            ? row.benefits
-            : existing?.benefits || [],
-          net_weight: row.net_weight || existing?.net_weight,
-          shelf_life: row.shelf_life || existing?.shelf_life,
-          created_at: row.created_at,
-          updated_at: row.updated_at,
-        };
-
-        map.set(row.slug, productObj);
-
-        // Keep inventory cache aligned with products if no inventory row exists yet
-        if (!inv) {
-          syncInventoryEntry(productObj.slug, {
-            initial_stock: productObj.initial_stock,
-            sold_stock: productObj.sold_stock,
-            price_inr: productObj.price,
-            images: productObj.images,
-          });
-        }
-      });
-
-      cachedAllProducts = Array.from(map.values());
-      recomputeAndNotify();
-      return cachedProducts;
-    }
-  } catch (err) {
-    console.warn("Supabase fetchProducts warning (using local fallback):", err);
+export async function fetchProducts(force = false): Promise<Product[]> {
+  if (inFlightProductsFetch && !force) {
+    return inFlightProductsFetch;
   }
 
-  // Fallback to local
-  cachedAllProducts = loadLocalProducts();
-  recomputeAndNotify();
-  return cachedProducts;
+  const run = (async () => {
+    try {
+      const [prodRes, invRes] = await Promise.all([
+        supabase.from("products" as any).select("*").order("created_at", { ascending: false }),
+        supabase.from("product_inventory" as any).select("*"),
+      ]);
+
+      const { data, error } = prodRes;
+      const invMap = new Map<string, any>();
+      if (!invRes.error && Array.isArray(invRes.data)) {
+        invRes.data.forEach((invRow: any) => {
+          if (invRow?.product_slug) invMap.set(invRow.product_slug, invRow);
+        });
+      }
+
+      if (!error && Array.isArray(data)) {
+        isSupabaseOnline = true;
+        const rawDeleted = typeof window !== "undefined" ? localStorage.getItem(LOCAL_DELETED_KEY) : null;
+        const deletedSet = new Set<string>(rawDeleted ? JSON.parse(rawDeleted) : []);
+
+        const map = new Map<string, Product>();
+
+        // Base with defaults
+        DEFAULT_PRODUCTS.forEach((p) => {
+          if (!deletedSet.has(p.slug)) {
+            map.set(p.slug, { ...p });
+          }
+        });
+
+        const invBatchToSync: Array<{
+          slug: string;
+          initial_stock?: number;
+          sold_stock?: number;
+          price_inr?: number | null;
+          images?: string[] | null;
+        }> = [];
+
+        // Overlay remote `products` database
+        data.forEach((row: any) => {
+          if (!row.slug) return;
+          if (row.is_deleted || deletedSet.has(row.slug)) {
+            map.delete(row.slug);
+            return;
+          }
+
+          const existing = map.get(row.slug);
+          const inv = invMap.get(row.slug);
+
+          const prodTime = row.updated_at ? new Date(row.updated_at).getTime() : 0;
+          const invTime = inv?.updated_at ? new Date(inv.updated_at).getTime() : 0;
+          const invIsNewer = inv && invTime > prodTime;
+
+          const initialStock = invIsNewer && inv.initial_stock != null
+            ? Number(inv.initial_stock)
+            : Number(row.initial_stock ?? existing?.initial_stock ?? 50);
+          const soldStock = invIsNewer && inv.sold_stock != null
+            ? Number(inv.sold_stock)
+            : Number(row.sold_stock ?? existing?.sold_stock ?? 0);
+          const availStock = Math.max(0, initialStock - soldStock);
+
+          let parsedImages: string[] = [];
+          if (Array.isArray(row.images)) {
+            parsedImages = row.images.filter((img: any) => typeof img === "string" && img.length > 0);
+          } else if (typeof row.images === "string") {
+            try {
+              parsedImages = JSON.parse(row.images);
+            } catch (e) {
+              console.warn("Failed to parse product images JSON:", e);
+            }
+          }
+          if (parsedImages.length === 0 && row.main_image) {
+            parsedImages = [row.main_image];
+          }
+
+          if (invIsNewer && Array.isArray(inv.images) && inv.images.length > 0) {
+            parsedImages = inv.images.filter((img: any) => typeof img === "string" && img.length > 0);
+          }
+
+          const resolvedPrice = invIsNewer && inv.price_inr != null && Number(inv.price_inr) > 0
+            ? Number(inv.price_inr)
+            : Number(row.price ?? existing?.price ?? 0);
+
+          const resolvedImages = parsedImages.length > 0 ? parsedImages : existing?.images || [];
+          const resolvedMainImage = resolvedImages[0] || String(row.main_image || existing?.image || "");
+
+          const productObj: Product = {
+            slug: String(row.slug),
+            name: String(row.name || existing?.name || row.slug),
+            tagline: String(row.tagline || existing?.tagline || ""),
+            description: String(row.description || existing?.description || ""),
+            price: resolvedPrice,
+            category: String(row.category || existing?.category || "puffs"),
+            image: resolvedMainImage,
+            images: resolvedImages,
+            initial_stock: initialStock,
+            sold_stock: soldStock,
+            available_stock: availStock,
+            moq: row.moq ? Number(row.moq) : existing?.moq,
+            is_hamper: Boolean(row.is_hamper ?? existing?.is_hamper),
+            is_sold_out: availStock <= 0,
+            is_active: row.is_active !== false,
+            is_custom: Boolean(row.is_custom || !existing),
+            main_ingredients: Array.isArray(row.main_ingredients) && row.main_ingredients.length > 0
+              ? row.main_ingredients
+              : existing?.main_ingredients || [],
+            full_ingredients: String(row.full_ingredients || existing?.full_ingredients || ""),
+            features: Array.isArray(row.features) && row.features.length > 0
+              ? row.features
+              : existing?.features || [],
+            nutrition_facts: Array.isArray(row.nutrition_facts) && row.nutrition_facts.length > 0
+              ? row.nutrition_facts
+              : existing?.nutrition_facts || [],
+            benefits: Array.isArray(row.benefits) && row.benefits.length > 0
+              ? row.benefits
+              : existing?.benefits || [],
+            net_weight: row.net_weight || existing?.net_weight,
+            shelf_life: row.shelf_life || existing?.shelf_life,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+          };
+
+          map.set(row.slug, productObj);
+
+          if (!inv) {
+            invBatchToSync.push({
+              slug: productObj.slug,
+              initial_stock: productObj.initial_stock,
+              sold_stock: productObj.sold_stock,
+              price_inr: productObj.price,
+              images: productObj.images,
+            });
+          }
+        });
+
+        if (invBatchToSync.length > 0) {
+          syncInventoryBatch(invBatchToSync);
+        }
+
+        cachedAllProducts = Array.from(map.values());
+        recomputeAndNotify();
+        return cachedProducts;
+      }
+    } catch (err) {
+      console.warn("Supabase fetchProducts warning (using local fallback):", err);
+    }
+
+    cachedAllProducts = loadLocalProducts();
+    recomputeAndNotify();
+    return cachedProducts;
+  })();
+
+  inFlightProductsFetch = run;
+  try {
+    return await run;
+  } finally {
+    inFlightProductsFetch = null;
+  }
 }
 
 // Initial fetch & Realtime subscription
 if (typeof window !== "undefined") {
-  fetchProducts();
+  void fetchProducts();
+
+  window.addEventListener("fomo_products_local_patch", (ev: Event) => {
+    const detail = (ev as CustomEvent<{ slug: string; fields: Partial<Product> & { main_image?: string } }>).detail;
+    if (!detail?.slug) return;
+    lastLocalProductWriteAt = Date.now();
+    cachedAllProducts = cachedAllProducts.map((p) => {
+      if (p.slug !== detail.slug) return p;
+      const initialStock = detail.fields.initial_stock !== undefined ? Number(detail.fields.initial_stock) : p.initial_stock;
+      const soldStock = detail.fields.sold_stock !== undefined ? Number(detail.fields.sold_stock) : p.sold_stock;
+      const availableStock = Math.max(0, initialStock - soldStock);
+      const nextImages = Array.isArray(detail.fields.images) ? detail.fields.images : p.images;
+      return {
+        ...p,
+        ...detail.fields,
+        initial_stock: initialStock,
+        sold_stock: soldStock,
+        available_stock: availableStock,
+        is_sold_out: availableStock <= 0,
+        images: nextImages,
+        image: detail.fields.main_image || nextImages[0] || p.image,
+      };
+    });
+    recomputeAndNotify();
+  });
 
   window.addEventListener("fomo_products_sync_requested", () => {
-    void fetchProducts();
+    void fetchProducts(true);
   });
 
   supabase
@@ -829,7 +880,11 @@ if (typeof window !== "undefined") {
       "postgres_changes",
       { event: "*", schema: "public", table: "products" },
       () => {
-        void fetchProducts();
+        if (Date.now() - lastLocalProductWriteAt < 1500) return;
+        if (productsRealtimeTimer) clearTimeout(productsRealtimeTimer);
+        productsRealtimeTimer = setTimeout(() => {
+          void fetchProducts(true);
+        }, 250);
       }
     )
     .subscribe();
@@ -886,57 +941,58 @@ export async function addProduct(
     updated_at: new Date().toISOString(),
   };
 
-  // 1. Insert into Supabase `products`
-  try {
-    const { error: prodErr } = await supabase.from("products" as any).insert({
-      slug: newProduct.slug,
-      name: newProduct.name,
-      tagline: newProduct.tagline,
-      description: newProduct.description,
-      price: newProduct.price,
-      category: newProduct.category,
-      images: newProduct.images,
-      main_image: newProduct.image,
-      initial_stock: newProduct.initial_stock,
-      sold_stock: 0,
-      moq: newProduct.moq,
-      is_hamper: newProduct.is_hamper,
-      is_sold_out: newProduct.is_sold_out,
-      is_active: newProduct.is_active,
-      is_custom: true,
-      main_ingredients: newProduct.main_ingredients,
-      full_ingredients: newProduct.full_ingredients,
-      features: newProduct.features,
-      nutrition_facts: newProduct.nutrition_facts,
-      benefits: newProduct.benefits,
-      net_weight: newProduct.net_weight,
-      shelf_life: newProduct.shelf_life,
-    });
+  lastLocalProductWriteAt = Date.now();
 
-    if (prodErr) {
-      console.error("Supabase products insert error:", prodErr);
-      return { success: false, error: prodErr.message || "Failed to save product to Supabase" };
+  // 1. Insert into Supabase `products` & `product_inventory` in parallel
+  try {
+    const [prodRes, invRes] = await Promise.all([
+      supabase.from("products" as any).insert({
+        slug: newProduct.slug,
+        name: newProduct.name,
+        tagline: newProduct.tagline,
+        description: newProduct.description,
+        price: newProduct.price,
+        category: newProduct.category,
+        images: newProduct.images,
+        main_image: newProduct.image,
+        initial_stock: newProduct.initial_stock,
+        sold_stock: 0,
+        moq: newProduct.moq,
+        is_hamper: newProduct.is_hamper,
+        is_sold_out: newProduct.is_sold_out,
+        is_active: newProduct.is_active,
+        is_custom: true,
+        main_ingredients: newProduct.main_ingredients,
+        full_ingredients: newProduct.full_ingredients,
+        features: newProduct.features,
+        nutrition_facts: newProduct.nutrition_facts,
+        benefits: newProduct.benefits,
+        net_weight: newProduct.net_weight,
+        shelf_life: newProduct.shelf_life,
+      }),
+      supabase.from("product_inventory" as any).upsert(
+        {
+          product_slug: newProduct.slug,
+          initial_stock: newProduct.initial_stock,
+          sold_stock: 0,
+          price_inr: newProduct.price,
+          images: newProduct.images,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "product_slug" }
+      ),
+    ]);
+
+    if (prodRes.error) {
+      console.error("Supabase products insert error:", prodRes.error);
+      return { success: false, error: prodRes.error.message || "Failed to save product to Supabase" };
+    }
+    if (invRes.error) {
+      console.warn("Supabase product_inventory upsert notice:", invRes.error.message);
     }
   } catch (err: any) {
     console.error("Supabase products insert exception:", err);
     return { success: false, error: err?.message || "Failed to save product to Supabase" };
-  }
-
-  // 2. Also register in Supabase `product_inventory`
-  try {
-    await supabase.from("product_inventory" as any).upsert(
-      {
-        product_slug: newProduct.slug,
-        initial_stock: newProduct.initial_stock,
-        sold_stock: 0,
-        price_inr: newProduct.price,
-        images: newProduct.images,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "product_slug" }
-    );
-  } catch (invErr) {
-    console.warn("Supabase product_inventory upsert notice:", invErr);
   }
 
   // 3. Synchronously update inventory cache & local products cache so the entire site sees it right away
@@ -997,63 +1053,64 @@ export async function updateProduct(
     updated_at: nowIso,
   };
 
-  // 1. Upsert into Supabase `products` with explicit onConflict: "slug"
+  lastLocalProductWriteAt = Date.now();
+
+  // 1. Upsert into Supabase `products` & `product_inventory` in parallel
   try {
-    const { error: prodErr } = await supabase
-      .from("products" as any)
-      .upsert(
+    const [prodRes, invRes] = await Promise.all([
+      supabase
+        .from("products" as any)
+        .upsert(
+          {
+            slug: updated.slug,
+            name: updated.name,
+            tagline: updated.tagline,
+            description: updated.description,
+            price: updated.price,
+            category: updated.category,
+            images: updated.images,
+            main_image: updated.image,
+            initial_stock: updated.initial_stock,
+            sold_stock: updated.sold_stock,
+            moq: updated.moq,
+            is_hamper: updated.is_hamper,
+            is_sold_out: updated.is_sold_out,
+            is_active: updated.is_active !== false,
+            is_custom: Boolean(updated.is_custom),
+            main_ingredients: updated.main_ingredients,
+            full_ingredients: updated.full_ingredients,
+            features: updated.features,
+            nutrition_facts: updated.nutrition_facts,
+            benefits: updated.benefits,
+            net_weight: updated.net_weight,
+            shelf_life: updated.shelf_life,
+            updated_at: nowIso,
+          },
+          { onConflict: "slug" }
+        ),
+      supabase.from("product_inventory" as any).upsert(
         {
-          slug: updated.slug,
-          name: updated.name,
-          tagline: updated.tagline,
-          description: updated.description,
-          price: updated.price,
-          category: updated.category,
-          images: updated.images,
-          main_image: updated.image,
+          product_slug: updated.slug,
           initial_stock: updated.initial_stock,
           sold_stock: updated.sold_stock,
-          moq: updated.moq,
-          is_hamper: updated.is_hamper,
-          is_sold_out: updated.is_sold_out,
-          is_active: updated.is_active !== false,
-          is_custom: Boolean(updated.is_custom),
-          main_ingredients: updated.main_ingredients,
-          full_ingredients: updated.full_ingredients,
-          features: updated.features,
-          nutrition_facts: updated.nutrition_facts,
-          benefits: updated.benefits,
-          net_weight: updated.net_weight,
-          shelf_life: updated.shelf_life,
+          price_inr: updated.price,
+          images: updated.images,
           updated_at: nowIso,
         },
-        { onConflict: "slug" }
-      );
+        { onConflict: "product_slug" }
+      ),
+    ]);
 
-    if (prodErr) {
-      console.error("Supabase products update error:", prodErr);
-      return { success: false, error: prodErr.message || "Failed to update product in Supabase" };
+    if (prodRes.error) {
+      console.error("Supabase products update error:", prodRes.error);
+      return { success: false, error: prodRes.error.message || "Failed to update product in Supabase" };
+    }
+    if (invRes.error) {
+      console.warn("Supabase product_inventory update notice:", invRes.error.message);
     }
   } catch (err: any) {
     console.error("Supabase products table update failed:", err);
     return { success: false, error: err?.message || "Failed to update product in Supabase" };
-  }
-
-  // 2. Also sync stock, price, images to Supabase `product_inventory`
-  try {
-    await supabase.from("product_inventory" as any).upsert(
-      {
-        product_slug: updated.slug,
-        initial_stock: updated.initial_stock,
-        sold_stock: updated.sold_stock,
-        price_inr: updated.price,
-        images: updated.images,
-        updated_at: nowIso,
-      },
-      { onConflict: "product_slug" }
-    );
-  } catch (invErr) {
-    console.warn("Supabase product_inventory update notice:", invErr);
   }
 
   // 3. Synchronously update inventory cache
@@ -1074,6 +1131,7 @@ export async function updateProduct(
  * Remove / Delete an SKU
  */
 export async function deleteProduct(slug: string): Promise<{ success: boolean; error?: string }> {
+  lastLocalProductWriteAt = Date.now();
   const isBuiltIn = DEFAULT_PRODUCTS.some((p) => p.slug === slug);
 
   // Mark in deleted slugs set locally

@@ -167,6 +167,31 @@ export default defineConfig(({ mode }) => {
                 res.setHeader("Content-Type", "application/json");
                 res.end(JSON.stringify({ error: err.message || "Failed to process order email" }));
               }
+            } else if (req.url === "/api/parse-nutrition" && req.method === "POST") {
+              try {
+                const body = await getJsonBody(req);
+                if (env.GEMINI_API_KEY && !process.env.GEMINI_API_KEY) {
+                  process.env.GEMINI_API_KEY = env.GEMINI_API_KEY;
+                }
+                const mockRes = {
+                  setHeader: (key: string, val: any) => res.setHeader(key, val),
+                  status: (code: number) => {
+                    res.statusCode = code;
+                    return mockRes;
+                  },
+                  json: (data: any) => {
+                    res.setHeader("Content-Type", "application/json");
+                    res.end(JSON.stringify(data));
+                    return mockRes;
+                  },
+                };
+                const { default: parseHandler } = await import("./api/parse-nutrition");
+                await parseHandler({ method: "POST", body }, mockRes);
+              } catch (err: any) {
+                res.statusCode = 500;
+                res.setHeader("Content-Type", "application/json");
+                res.end(JSON.stringify({ error: err.message || "Failed to parse nutrition label" }));
+              }
             } else {
               next();
             }

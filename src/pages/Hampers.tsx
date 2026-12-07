@@ -401,11 +401,10 @@ export default function HampersPage() {
                       const isAtMax = chosenQty >= maxPerBox;
 
                       return (
-                        <motion.div
+                        <div
                           key={p.slug}
-                          layout
                           className={cn(
-                            "rounded-2xl border p-3.5 flex flex-col justify-between transition-all bg-background",
+                            "rounded-2xl border p-3.5 flex flex-col justify-between transition-colors bg-background",
                             chosenQty > 0
                               ? "border-primary ring-1 ring-primary/30 shadow-md shadow-primary/10"
                               : "border-border/60 hover:border-primary/30",
@@ -493,7 +492,7 @@ export default function HampersPage() {
                               </Button>
                             )}
                           </div>
-                        </motion.div>
+                        </div>
                       );
                     })}
                   </div>

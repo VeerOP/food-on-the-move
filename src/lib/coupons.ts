@@ -214,6 +214,10 @@ function saveLocalCoupons(coupons: Coupon[]) {
 }
 
 const listeners = new Set<(coupons: Coupon[]) => void>();
+let inFlightCouponsFetch: Promise<Coupon[]> | null = null;
+let lastLocalCouponWriteAt = 0;
+let couponsRealtimeTimer: ReturnType<typeof setTimeout> | null = null;
+let hasAllowFreeBottleColumn: boolean | null = null;
 
 export function subscribeCoupons(fn: (coupons: Coupon[]) => void): () => void {
   listeners.add(fn);
@@ -230,88 +234,102 @@ function notifyListeners() {
 }
 
 // Fetch coupons from Supabase table, with automatic fallback and seed synchronization
-export async function fetchCoupons(): Promise<Coupon[]> {
-  try {
-    const { data, error } = await supabase
-      .from("coupons" as any)
-      .select("*")
-      .order("created_at", { ascending: false });
-
-    if (!error && Array.isArray(data)) {
-      isSupabaseOnline = true;
-      if (data.length === 0) {
-        // If Supabase table exists but is empty, seed it with initial coupons
-        try {
-          const toInsert = INITIAL_COUPONS.map((c) => ({
-            code: c.code.toUpperCase(),
-            discount_percent: c.discount_percent,
-            is_free_delivery: c.is_free_delivery,
-            total_coupons: c.total_coupons,
-            available_coupons: c.available_coupons,
-            used_count: c.used_count,
-            min_order_amount: c.min_order_amount,
-            is_active: c.is_active,
-            description: c.description,
-          }));
-          await supabase.from("coupons" as any).insert(toInsert);
-        } catch (seedErr) {
-          console.warn("Could not auto-seed coupons into Supabase:", seedErr);
-        }
-        cachedCoupons = INITIAL_COUPONS;
-      } else {
-        const mapped: Coupon[] = data.map((row: any) => {
-          const codeKey = String(row.code || "").toUpperCase();
-          const existingLocal = cachedCoupons.find((c) => c.code.toUpperCase() === codeKey);
-          const initialMatch = INITIAL_COUPONS.find((c) => c.code.toUpperCase() === codeKey);
-
-          let allowFreeBottle = true;
-          if (row.allow_free_bottle !== undefined && row.allow_free_bottle !== null) {
-            allowFreeBottle = Boolean(row.allow_free_bottle);
-          } else if (existingLocal && existingLocal.allow_free_bottle !== undefined) {
-            allowFreeBottle = existingLocal.allow_free_bottle;
-          } else if (initialMatch && initialMatch.allow_free_bottle !== undefined) {
-            allowFreeBottle = initialMatch.allow_free_bottle;
-          }
-
-          return {
-            id: String(row.id),
-            code: codeKey,
-            discount_percent: Number(row.discount_percent || 0),
-            is_free_delivery: Boolean(row.is_free_delivery),
-            total_coupons: Number(row.total_coupons || 0),
-            available_coupons: Number(row.available_coupons ?? row.total_coupons ?? 0),
-            used_count: Number(row.used_count || 0),
-            min_order_amount: Number(row.min_order_amount || 0),
-            is_active: row.is_active !== false,
-            description: row.description || "",
-            allow_free_bottle: allowFreeBottle,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-          };
-        });
-        cachedCoupons = mapped;
-        const bottle = mapped.find((c) => c.code?.toUpperCase() === "FREEBOTTLE");
-        if (bottle && typeof window !== "undefined") {
-          localStorage.setItem("fomo_free_bottle_enabled", String(bottle.is_active));
-        }
-      }
-      saveLocalCoupons(cachedCoupons);
-      notifyListeners();
-      return cachedCoupons;
-    }
-  } catch (err) {
-    console.warn("Supabase fetchCoupons warning (using local fallback):", err);
+export async function fetchCoupons(force = false): Promise<Coupon[]> {
+  if (inFlightCouponsFetch && !force) {
+    return inFlightCouponsFetch;
   }
 
-  // Fallback to local storage
-  cachedCoupons = loadLocalCoupons();
-  notifyListeners();
-  return cachedCoupons;
+  const run = (async () => {
+    try {
+      const { data, error } = await supabase
+        .from("coupons" as any)
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (!error && Array.isArray(data)) {
+        isSupabaseOnline = true;
+        if (data.length === 0) {
+          // If Supabase table exists but is empty, seed it with initial coupons
+          try {
+            const toInsert = INITIAL_COUPONS.map((c) => ({
+              code: c.code.toUpperCase(),
+              discount_percent: c.discount_percent,
+              is_free_delivery: c.is_free_delivery,
+              total_coupons: c.total_coupons,
+              available_coupons: c.available_coupons,
+              used_count: c.used_count,
+              min_order_amount: c.min_order_amount,
+              is_active: c.is_active,
+              description: c.description,
+            }));
+            await supabase.from("coupons" as any).insert(toInsert);
+          } catch (seedErr) {
+            console.warn("Could not auto-seed coupons into Supabase:", seedErr);
+          }
+          cachedCoupons = INITIAL_COUPONS;
+        } else {
+          hasAllowFreeBottleColumn = Object.prototype.hasOwnProperty.call(data[0], "allow_free_bottle");
+          const mapped: Coupon[] = data.map((row: any) => {
+            const codeKey = String(row.code || "").toUpperCase();
+            const existingLocal = cachedCoupons.find((c) => c.code.toUpperCase() === codeKey);
+            const initialMatch = INITIAL_COUPONS.find((c) => c.code.toUpperCase() === codeKey);
+
+            let allowFreeBottle = true;
+            if (row.allow_free_bottle !== undefined && row.allow_free_bottle !== null) {
+              allowFreeBottle = Boolean(row.allow_free_bottle);
+            } else if (existingLocal && existingLocal.allow_free_bottle !== undefined) {
+              allowFreeBottle = existingLocal.allow_free_bottle;
+            } else if (initialMatch && initialMatch.allow_free_bottle !== undefined) {
+              allowFreeBottle = initialMatch.allow_free_bottle;
+            }
+
+            return {
+              id: String(row.id),
+              code: codeKey,
+              discount_percent: Number(row.discount_percent || 0),
+              is_free_delivery: Boolean(row.is_free_delivery),
+              total_coupons: Number(row.total_coupons || 0),
+              available_coupons: Number(row.available_coupons ?? row.total_coupons ?? 0),
+              used_count: Number(row.used_count || 0),
+              min_order_amount: Number(row.min_order_amount || 0),
+              is_active: row.is_active !== false,
+              description: row.description || "",
+              allow_free_bottle: allowFreeBottle,
+              created_at: row.created_at,
+              updated_at: row.updated_at,
+            };
+          });
+          cachedCoupons = mapped;
+          const bottle = mapped.find((c) => c.code?.toUpperCase() === "FREEBOTTLE");
+          if (bottle && typeof window !== "undefined") {
+            localStorage.setItem("fomo_free_bottle_enabled", String(bottle.is_active));
+          }
+        }
+        saveLocalCoupons(cachedCoupons);
+        notifyListeners();
+        return cachedCoupons;
+      }
+    } catch (err) {
+      console.warn("Supabase fetchCoupons warning (using local fallback):", err);
+    }
+
+    // Fallback to local storage
+    cachedCoupons = loadLocalCoupons();
+    notifyListeners();
+    return cachedCoupons;
+  })();
+
+  inFlightCouponsFetch = run;
+  try {
+    return await run;
+  } finally {
+    inFlightCouponsFetch = null;
+  }
 }
 
-// Initial fetch & realtime subscription
+// Initial fetch & debounced realtime subscription
 if (typeof window !== "undefined") {
-  fetchCoupons();
+  void fetchCoupons();
 
   supabase
     .channel("coupons_realtime_channel")
@@ -319,7 +337,11 @@ if (typeof window !== "undefined") {
       "postgres_changes",
       { event: "*", schema: "public", table: "coupons" },
       () => {
-        void fetchCoupons();
+        if (Date.now() - lastLocalCouponWriteAt < 1500) return;
+        if (couponsRealtimeTimer) clearTimeout(couponsRealtimeTimer);
+        couponsRealtimeTimer = setTimeout(() => {
+          void fetchCoupons(true);
+        }, 250);
       }
     )
     .subscribe();
@@ -750,7 +772,14 @@ export async function addCoupon(
     updated_at: new Date().toISOString(),
   };
 
-  // Try Supabase insert
+  lastLocalCouponWriteAt = Date.now();
+
+  // Optimistic local update for zero-lag UI
+  cachedCoupons = [newCoupon, ...cachedCoupons];
+  saveLocalCoupons(cachedCoupons);
+  notifyListeners();
+
+  // Persist to Supabase
   try {
     const insertPayload: Record<string, any> = {
       code: newCoupon.code,
@@ -762,8 +791,10 @@ export async function addCoupon(
       min_order_amount: newCoupon.min_order_amount,
       is_active: newCoupon.is_active,
       description: newCoupon.description,
-      allow_free_bottle: newCoupon.allow_free_bottle,
     };
+    if (hasAllowFreeBottleColumn !== false) {
+      insertPayload.allow_free_bottle = newCoupon.allow_free_bottle;
+    }
 
     let { data: inserted, error } = await supabase
       .from("coupons" as any)
@@ -771,8 +802,8 @@ export async function addCoupon(
       .select("id")
       .single();
 
-    // Fallback if column does not exist yet in Supabase schema cache
     if (error && (error.code === "PGRST204" || error.message?.includes("allow_free_bottle"))) {
+      hasAllowFreeBottleColumn = false;
       delete insertPayload.allow_free_bottle;
       const retry = await supabase
         .from("coupons" as any)
@@ -784,15 +815,15 @@ export async function addCoupon(
     }
 
     if (!error && inserted?.id) {
-      newCoupon.id = String(inserted.id);
+      const realId = String(inserted.id);
+      newCoupon.id = realId;
+      cachedCoupons = cachedCoupons.map((c) => (c.id === id ? { ...c, id: realId } : c));
+      saveLocalCoupons(cachedCoupons);
+      notifyListeners();
     }
   } catch (err) {
     console.warn("Supabase coupon insert failed (saved locally):", err);
   }
-
-  cachedCoupons = [newCoupon, ...cachedCoupons];
-  saveLocalCoupons(cachedCoupons);
-  notifyListeners();
 
   return { success: true, coupon: newCoupon };
 }
@@ -822,7 +853,17 @@ export async function updateCoupon(
     updated_at: new Date().toISOString(),
   };
 
-  // Try Supabase update
+  lastLocalCouponWriteAt = Date.now();
+
+  // Optimistic local update for instant responsiveness
+  cachedCoupons = cachedCoupons.map((c) => (c.id === id ? updated : c));
+  if (updated.code.toUpperCase() === "FREEBOTTLE" && typeof window !== "undefined") {
+    localStorage.setItem("fomo_free_bottle_enabled", String(updated.is_active));
+  }
+  saveLocalCoupons(cachedCoupons);
+  notifyListeners();
+
+  // Persist to Supabase
   try {
     const updatePayload: Record<string, any> = {
       code: updated.code,
@@ -834,17 +875,19 @@ export async function updateCoupon(
       min_order_amount: updated.min_order_amount,
       is_active: updated.is_active,
       description: updated.description,
-      allow_free_bottle: updated.allow_free_bottle,
       updated_at: updated.updated_at,
     };
+    if (hasAllowFreeBottleColumn !== false) {
+      updatePayload.allow_free_bottle = updated.allow_free_bottle;
+    }
 
     let { error } = await supabase
       .from("coupons" as any)
       .update(updatePayload)
       .eq("id", id);
 
-    // Fallback if column does not exist yet in Supabase schema cache
     if (error && (error.code === "PGRST204" || error.message?.includes("allow_free_bottle"))) {
+      hasAllowFreeBottleColumn = false;
       delete updatePayload.allow_free_bottle;
       const retry = await supabase
         .from("coupons" as any)
@@ -859,13 +902,6 @@ export async function updateCoupon(
   } catch (err) {
     console.warn("Supabase coupon update failed:", err);
   }
-
-  cachedCoupons = cachedCoupons.map((c) => (c.id === id ? updated : c));
-  if (updated.code.toUpperCase() === "FREEBOTTLE" && typeof window !== "undefined") {
-    localStorage.setItem("fomo_free_bottle_enabled", String(updated.is_active));
-  }
-  saveLocalCoupons(cachedCoupons);
-  notifyListeners();
 
   return { success: true };
 }
@@ -885,6 +921,11 @@ export async function updateAvailableCount(
  * Delete a coupon (Admin)
  */
 export async function deleteCoupon(id: string): Promise<{ success: boolean; error?: string }> {
+  lastLocalCouponWriteAt = Date.now();
+  cachedCoupons = cachedCoupons.filter((c) => c.id !== id);
+  saveLocalCoupons(cachedCoupons);
+  notifyListeners();
+
   try {
     const { error } = await supabase.from("coupons" as any).delete().eq("id", id);
     if (error) {
@@ -893,10 +934,6 @@ export async function deleteCoupon(id: string): Promise<{ success: boolean; erro
   } catch (err) {
     console.warn("Supabase delete coupon failed:", err);
   }
-
-  cachedCoupons = cachedCoupons.filter((c) => c.id !== id);
-  saveLocalCoupons(cachedCoupons);
-  notifyListeners();
 
   return { success: true };
 }

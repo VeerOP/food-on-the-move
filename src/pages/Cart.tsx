@@ -98,11 +98,10 @@ export default function CartPage() {
                 {items.map((item) => (
                   <motion.div
                     key={item.id}
-                    layout
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.9, y: -10 }}
-                    transition={{ duration: 0.2 }}
+                    transition={{ duration: 0.15 }}
                     className="bg-card border border-border/50 rounded-2xl p-4 flex items-start gap-4"
                   >
                   {item.product_image && (

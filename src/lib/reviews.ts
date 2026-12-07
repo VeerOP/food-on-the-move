@@ -15,18 +15,25 @@ export interface ProductReview {
 
 const STORAGE_KEY = "fomo_organic_reviews_v1";
 
-// Helper: load local reviews cache
+// In-memory caches to prevent repeated localStorage parses and 20+ parallel queries on card grids
+let cachedLocalReviews: ProductReview[] | null = null;
+let cachedRemoteReviews: ProductReview[] | null = null;
+let inFlightReviewsFetch: Promise<ProductReview[]> | null = null;
+let reviewsTableUnavailable = false;
+
 function getLocalReviews(): ProductReview[] {
+  if (cachedLocalReviews !== null) return cachedLocalReviews;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : [];
+    cachedLocalReviews = raw ? JSON.parse(raw) : [];
   } catch {
-    return [];
+    cachedLocalReviews = [];
   }
+  return cachedLocalReviews!;
 }
 
-// Helper: save local reviews
 function saveLocalReviews(reviews: ProductReview[]) {
+  cachedLocalReviews = reviews;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(reviews));
   } catch (e) {
@@ -41,36 +48,66 @@ function notifyReviewUpdated() {
   window.dispatchEvent(new CustomEvent(REVIEW_UPDATED_EVENT));
 }
 
+function mergeReviews(remote: ProductReview[], local: ProductReview[]): ProductReview[] {
+  const combined = [...remote];
+  const seen = new Set(combined.map((r) => r.id));
+  for (const item of local) {
+    if (!seen.has(item.id)) {
+      combined.unshift(item);
+      seen.add(item.id);
+    }
+  }
+  return combined;
+}
+
 /**
- * Fetch reviews for a specific product or all products.
- * Tries Supabase first; seamlessly merges with and falls back to LocalStorage.
+ * Fetch all reviews once (deduped) so card grids never spam 20+ requests per page load.
+ */
+export async function fetchAllReviews(force = false): Promise<ProductReview[]> {
+  const local = getLocalReviews();
+  if (reviewsTableUnavailable) return local;
+  if (cachedRemoteReviews !== null && !force) {
+    return mergeReviews(cachedRemoteReviews, local);
+  }
+  if (inFlightReviewsFetch && !force) {
+    return inFlightReviewsFetch;
+  }
+
+  const run = (async () => {
+    try {
+      const { data, error } = await supabase
+        .from("product_reviews" as any)
+        .select("*")
+        .order("created_at", { ascending: false });
+
+      if (error) {
+        if (error.code === "PGRST205" || error.message?.includes("product_reviews")) {
+          reviewsTableUnavailable = true;
+        }
+        return local;
+      }
+
+      if (!data) return local;
+      cachedRemoteReviews = data as unknown as ProductReview[];
+      return mergeReviews(cachedRemoteReviews, local);
+    } catch {
+      return local;
+    } finally {
+      inFlightReviewsFetch = null;
+    }
+  })();
+
+  inFlightReviewsFetch = run;
+  return run;
+}
+
+/**
+ * Fetch reviews for a specific product.
+ * Uses the deduped shared reviews cache + LocalStorage fallback.
  */
 export async function fetchReviewsForProduct(productSlug: string): Promise<ProductReview[]> {
-  const localList = getLocalReviews().filter((r) => r.product_slug === productSlug);
-
-  try {
-    const { data, error } = await supabase
-      .from("product_reviews" as any)
-      .select("*")
-      .eq("product_slug", productSlug)
-      .order("created_at", { ascending: false });
-
-    if (error || !data) {
-      return localList;
-    }
-
-    // Merge supabase data with local items (avoiding duplicates)
-    const combined = [...(data as unknown as ProductReview[])];
-    localList.forEach((local) => {
-      if (!combined.some((c) => c.id === local.id)) {
-        combined.unshift(local);
-      }
-    });
-
-    return combined;
-  } catch {
-    return localList;
-  }
+  const all = await fetchAllReviews();
+  return all.filter((r) => r.product_slug === productSlug);
 }
 
 /**
@@ -109,20 +146,27 @@ export async function submitProductReview(reviewData: {
   saveLocalReviews([newReview, ...local]);
   notifyReviewUpdated();
 
-  // Also try to persist to Supabase
-  try {
-    await supabase.from("product_reviews" as any).insert({
-      id: newReview.id,
-      product_slug: newReview.product_slug,
-      user_id: newReview.user_id,
-      user_name: newReview.user_name,
-      rating: newReview.rating,
-      title: newReview.title,
-      comment: newReview.comment,
-      created_at: newReview.created_at,
-    });
-  } catch (err) {
-    console.warn("Supabase review insert fallback to local:", err);
+  // Also try to persist to Supabase if table is available
+  if (!reviewsTableUnavailable) {
+    try {
+      const { error } = await supabase.from("product_reviews" as any).insert({
+        id: newReview.id,
+        product_slug: newReview.product_slug,
+        user_id: newReview.user_id,
+        user_name: newReview.user_name,
+        rating: newReview.rating,
+        title: newReview.title,
+        comment: newReview.comment,
+        created_at: newReview.created_at,
+      });
+      if (error && (error.code === "PGRST205" || error.message?.includes("product_reviews"))) {
+        reviewsTableUnavailable = true;
+      } else if (!error && cachedRemoteReviews) {
+        cachedRemoteReviews = [newReview, ...cachedRemoteReviews];
+      }
+    } catch (err) {
+      console.warn("Supabase review insert fallback to local:", err);
+    }
   }
 
   return newReview;

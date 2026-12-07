@@ -121,21 +121,18 @@ export default function Products() {
               <p className="text-muted-foreground text-lg">No products found in this category.</p>
             </div>
           ) : (
-            <motion.div 
-              layout
+            <div
               className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-6"
             >
-              <AnimatePresence>
-                {filteredProducts.map((product, idx) => (
-                  <ProductCardSnackible
-                    key={product.slug}
-                    product={product}
-                    isBestseller={idx < 4}
-                    badgeText={idx === 0 ? "🔥 BESTSELLER" : "BESTSELLER"}
-                  />
-                ))}
-              </AnimatePresence>
-            </motion.div>
+              {filteredProducts.map((product, idx) => (
+                <ProductCardSnackible
+                  key={product.slug}
+                  product={product}
+                  isBestseller={idx < 4}
+                  badgeText={idx === 0 ? "🔥 BESTSELLER" : "BESTSELLER"}
+                />
+              ))}
+            </div>
           )}
         </div>
       </section>

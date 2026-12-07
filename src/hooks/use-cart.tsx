@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, ReactNode, useCallback, useRef } from "react";
+import { createContext, useContext, useEffect, useState, ReactNode, useCallback, useRef, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { CATALOG, VARIANT_META, Variant, variantPrice, getProductMainImage } from "@/lib/catalog";
@@ -306,8 +306,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
         }
       }
 
-      // Reset user rejection if they drop below threshold
-      if (netSubtotal < FREE_BOTTLE_THRESHOLD) {
+      // Reset user rejection only if flag exists and they drop below threshold
+      if (netSubtotal < FREE_BOTTLE_THRESHOLD && localStorage.getItem("rejected_free_gift")) {
         localStorage.removeItem("rejected_free_gift");
       }
 
@@ -676,36 +676,53 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const contextValue = useMemo(
+    () => ({
+      items,
+      loading,
+      count,
+      subtotal,
+      couponCode,
+      discount,
+      activeCoupon,
+      isFreeDeliveryCoupon,
+      isFreeBottleOfferActive,
+      netSubtotal,
+      isFreeBottleEligible,
+      bottleIneligibilityReason,
+      addToCart,
+      updateQty,
+      removeItem,
+      clearCart,
+      refresh,
+      applyCoupon,
+      removeCoupon,
+      openAddedModal,
+      closeAddedModal,
+      getItemQuantity,
+      getItem,
+      incrementQty,
+      decrementQty,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      items,
+      loading,
+      count,
+      subtotal,
+      couponCode,
+      discount,
+      activeCoupon,
+      isFreeDeliveryCoupon,
+      isFreeBottleOfferActive,
+      netSubtotal,
+      isFreeBottleEligible,
+      bottleIneligibilityReason,
+    ]
+  );
+
   return (
-    <Ctx.Provider
-      value={{
-        items,
-        loading,
-        count,
-        subtotal,
-        couponCode,
-        discount,
-        activeCoupon,
-        isFreeDeliveryCoupon,
-        isFreeBottleOfferActive,
-        netSubtotal,
-        isFreeBottleEligible,
-        bottleIneligibilityReason,
-        addToCart,
-        updateQty,
-        removeItem,
-        clearCart,
-        refresh,
-        applyCoupon,
-        removeCoupon,
-        openAddedModal,
-        closeAddedModal,
-        getItemQuantity,
-        getItem,
-        incrementQty,
-        decrementQty,
-      }}
-    >
+    <Ctx.Provider value={contextValue}>
       {children}
       <AddedToCartModal
         isOpen={isAddedModalOpen}

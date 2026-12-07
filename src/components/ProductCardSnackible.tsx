@@ -1,6 +1,5 @@
-import React, { useState } from "react";
+import React, { useState, memo } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { motion } from "framer-motion";
 import { Star, ShoppingCart, Tag, Gift } from "lucide-react";
 import { CatalogProduct } from "@/lib/catalog";
 import { useInventory } from "@/lib/inventory";
@@ -17,7 +16,7 @@ interface ProductCardSnackibleProps {
   badgeText?: string;
 }
 
-export function ProductCardSnackible({
+export const ProductCardSnackible = memo(function ProductCardSnackible({
   product,
   isBestseller = true,
   badgeText = "BESTSELLER",
@@ -63,12 +62,8 @@ export function ProductCardSnackible({
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 15 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true }}
-      transition={{ duration: 0.35 }}
-      className="group relative bg-card border border-border/70 rounded-2xl sm:rounded-3xl overflow-hidden shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col justify-between"
+    <div
+      className="group relative bg-card border border-border/70 rounded-2xl sm:rounded-3xl overflow-hidden shadow-sm hover:shadow-xl transition-shadow duration-200 flex flex-col justify-between"
     >
       {/* Clickable Card Link for details */}
       <Link to={`/product/${product.slug}`} className="block flex-1 flex flex-col">
@@ -190,6 +185,6 @@ export function ProductCardSnackible({
           </Button>
         )}
       </div>
-    </motion.div>
+    </div>
   );
-}
+});
