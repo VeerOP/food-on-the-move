@@ -24,6 +24,7 @@ import productCornBack from "@/assets/product-woh-corn-thi-back.webp";
 import productJowarBack from "@/assets/product-yeh-jowaari-back.webp";
 import productQuinoaBack from "@/assets/product-quinoa-se-quinoa-back.webp";
 import productMultigrainBack from "@/assets/product-hum-saath-back.webp";
+import { GIFTING_EDIT_HAMPERS } from "@/lib/hampers";
 
 export type ProductCategory = "puffs" | "sweets" | "sticks" | "cookies" | "accessories" | "hampers";
 
@@ -227,6 +228,23 @@ export const CATALOG: Record<string, CatalogProduct> = {
     category: "hampers",
     isSoldOut: true,
   },
+  ...Object.fromEntries(
+    GIFTING_EDIT_HAMPERS.map((h) => [
+      h.slug,
+      {
+        slug: h.slug,
+        name: h.name,
+        tagline: h.tagline,
+        image: h.image,
+        price: h.offerPrice,
+        moq: 1,
+        isHamper: true,
+        category: "hampers" as ProductCategory,
+        isSoldOut: false,
+        stock: 100,
+      },
+    ])
+  ),
 };
 
 export const getProduct = (slug: string) => CATALOG[slug];
@@ -297,6 +315,7 @@ export const DEFAULT_PRODUCT_IMAGES: Record<string, string[]> = {
   "hamper-classic": [hamperClassic],
   "hamper-fitness": [hamperFitness],
   "hamper-party": [hamperParty],
+  ...Object.fromEntries(GIFTING_EDIT_HAMPERS.map((h) => [h.slug, [h.image]])),
 };
 
 let dynamicImagesGetter: ((slug: string) => string[] | undefined) | null = null;

@@ -66,7 +66,7 @@ export const ProductCardSnackible = memo(function ProductCardSnackible({
       className="group relative bg-card border border-border/70 rounded-2xl sm:rounded-3xl overflow-hidden shadow-sm hover:shadow-xl transition-shadow duration-200 flex flex-col justify-between"
     >
       {/* Clickable Card Link for details */}
-      <Link to={`/product/${product.slug}`} className="block flex-1 flex flex-col">
+      <Link to={isHamperItem ? `/hampers?hamper=${product.slug}` : `/product/${product.slug}`} className="block flex-1 flex flex-col">
         {/* Top Image Container */}
         <div className="relative aspect-square sm:aspect-[4/3] p-4 sm:p-5 bg-gradient-to-b from-primary/5 via-amber-500/5 to-transparent flex items-center justify-center overflow-hidden border-b border-border/40">
           {/* Top Left Bestseller Ribbon Badge */}
@@ -145,7 +145,20 @@ export const ProductCardSnackible = memo(function ProductCardSnackible({
 
       {/* Bottom Action: ADD TO CART or Yellow CartCounter Stepper */}
       <div className="p-3 sm:p-4 pt-0 space-y-2">
-        {soldOut ? (
+        {isHamperItem ? (
+          <Button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              navigate(`/hampers?hamper=${product.slug}`);
+            }}
+            className="w-full bg-primary hover:bg-primary/90 text-primary-foreground text-xs sm:text-sm font-extrabold rounded-xl py-2.5 sm:py-3 shadow-md shadow-primary/20 flex items-center justify-center gap-1.5 uppercase tracking-wider cursor-pointer"
+          >
+            <Gift className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            Customize &amp; Add
+          </Button>
+        ) : soldOut ? (
           <Button
             disabled
             className="w-full bg-muted text-muted-foreground text-xs font-bold rounded-xl py-2.5 sm:py-3 cursor-not-allowed border border-border/50 uppercase tracking-wider"

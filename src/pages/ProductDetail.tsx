@@ -723,7 +723,18 @@ export default function ProductDetail() {
                 className="space-y-4 pt-2"
               >
                 <div className="flex flex-col sm:flex-row gap-3">
-                  {isCurrentItemSoldOut ? (
+                  {catalogEntry?.isHamper ? (
+                    <Button
+                      type="button"
+                      variant="hero"
+                      size="lg"
+                      onClick={() => navigate(`/hampers?hamper=${catalogEntry.slug}`)}
+                      className="w-full sm:w-auto flex items-center justify-center gap-2 shadow-lg shadow-primary/25 cursor-pointer"
+                    >
+                      <Gift className="w-4 h-4" />
+                      Customize Flavours &amp; Add — ₹{currentPrice}
+                    </Button>
+                  ) : isCurrentItemSoldOut ? (
                     <Button
                       disabled
                       size="lg"

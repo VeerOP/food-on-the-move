@@ -28,6 +28,7 @@ import milletBaklava from "@/assets/millet-baklava.webp";
 import doubleChocolateCookies from "@/assets/double-chocolate-cookies.webp";
 import nachniJaggeryCookies from "@/assets/nachni-jaggery-cookies.webp";
 import oatsSticks from "@/assets/oats-sticks.webp";
+import { GIFTING_EDIT_HAMPERS } from "@/lib/hampers";
 
 export type ProductNutritionFact = {
   nutrient: string;
@@ -494,11 +495,12 @@ export const DEFAULT_PRODUCTS: Product[] = [
     category: "hampers",
     image: hamperClassic,
     images: [hamperClassic],
-    initial_stock: 10,
+    initial_stock: 0,
     sold_stock: 0,
-    available_stock: 10,
+    available_stock: 0,
     moq: 5,
     is_hamper: true,
+    is_sold_out: true,
     main_ingredients: ["Assorted Roasted Puffs", "Artisan Millet Cookies", "Luxury Gift Box"],
     full_ingredients: "Contains Woh Corn Thi (70g), Yeh Jowaari Hai Deewani (70g), Double Chocolate Cookies (250g), packed in premium gift box.",
     features: ["Ready-to-Gift", "Assorted Flavors", "Corporate & Personal Gifting"],
@@ -506,7 +508,7 @@ export const DEFAULT_PRODUCTS: Product[] = [
     benefits: ["Hand-picked snacking assortment", "Premium gift packaging"],
     net_weight: "Approx 450g",
     shelf_life: "6 Months",
-    is_active: true,
+    is_active: false,
   },
   {
     slug: "hamper-fitness",
@@ -517,11 +519,12 @@ export const DEFAULT_PRODUCTS: Product[] = [
     category: "hampers",
     image: hamperFitness,
     images: [hamperFitness],
-    initial_stock: 10,
+    initial_stock: 0,
     sold_stock: 0,
-    available_stock: 10,
+    available_stock: 0,
     moq: 5,
     is_hamper: true,
+    is_sold_out: true,
     main_ingredients: ["Quinoa Puffs", "Jowar Puffs", "Nachni Cookies", "Oats Sticks", "Fitness Gift Box"],
     full_ingredients: "Contains Quinoa se Quinoa Tak (70g), Yeh Jowaari Hai Deewani (70g), Nachni Jaggery Cookies (250g), Oats Sticks (200g).",
     features: ["High Protein & Fiber", "Zero Refined Sugar", "Non-Fried Goodness"],
@@ -529,7 +532,7 @@ export const DEFAULT_PRODUCTS: Product[] = [
     benefits: ["Guilt-free snacking collection", "Wholesome millets & grains"],
     net_weight: "Approx 650g",
     shelf_life: "6 Months",
-    is_active: true,
+    is_active: false,
   },
   {
     slug: "hamper-party",
@@ -540,11 +543,12 @@ export const DEFAULT_PRODUCTS: Product[] = [
     category: "hampers",
     image: hamperParty,
     images: [hamperParty],
-    initial_stock: 10,
+    initial_stock: 0,
     sold_stock: 0,
-    available_stock: 10,
+    available_stock: 0,
     moq: 3,
     is_hamper: true,
+    is_sold_out: true,
     main_ingredients: ["All 4 Signature Puffs", "Millet Baklava / Kunafa", "Artisan Cookies", "Steel Bottle"],
     full_ingredients: "Full festive box containing corn, jowar, quinoa, multigrain puffs, cookies, sticks, and 750ml steel bottle.",
     features: ["Grand Celebration Pack", "Includes Steel Bottle", "Complete Product Range"],
@@ -552,8 +556,36 @@ export const DEFAULT_PRODUCTS: Product[] = [
     benefits: ["Everything in one luxury pack", "Free Steel Bottle included"],
     net_weight: "Approx 1.2kg",
     shelf_life: "6 Months",
-    is_active: true,
+    is_active: false,
   },
+  ...GIFTING_EDIT_HAMPERS.map((h) => ({
+    slug: h.slug,
+    name: h.name,
+    tagline: h.tagline,
+    description: `The Gifting Edit #${h.number} — ${h.totalItems} items including window jute bag. Customise your favourite flavours inside!`,
+    price: h.offerPrice,
+    category: "hampers" as const,
+    image: h.image,
+    images: [h.image],
+    initial_stock: 100,
+    sold_stock: 0,
+    available_stock: 100,
+    moq: 1,
+    is_hamper: true,
+    is_sold_out: false,
+    main_ingredients: h.contentsBullets,
+    full_ingredients: h.contentsBullets.join(" • "),
+    features: [
+      `${h.totalItems} Items (Includes Window Jute Bag)`,
+      `MRP ${h.mrpDisplay} • Save ${h.saveDisplay}`,
+      "Subway-Style Flavour Selection",
+    ],
+    nutrition_facts: [],
+    benefits: ["100% Vegetarian", "Choose your own flavours", "Includes Window Jute Gift Bag"],
+    net_weight: `${h.totalItems} Items Gift Hamper`,
+    shelf_life: "Best within 15 Days (Sweets) / 6 Months (Puffs & Cookies)",
+    is_active: true,
+  })),
 ];
 
 const LOCAL_PRODUCTS_KEY = "fomo_products_cache_v2";
