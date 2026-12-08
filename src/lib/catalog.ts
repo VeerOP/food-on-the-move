@@ -25,8 +25,27 @@ import productJowarBack from "@/assets/product-yeh-jowaari-back.webp";
 import productQuinoaBack from "@/assets/product-quinoa-se-quinoa-back.webp";
 import productMultigrainBack from "@/assets/product-hum-saath-back.webp";
 import { GIFTING_EDIT_HAMPERS } from "@/lib/hampers";
+import {
+  WeightVariant,
+  buildWeightVariantsFromRate,
+  formatWeightVariantKey,
+} from "@/lib/weights";
+import almondsImg from "@/assets/almonds.jpg";
+import flavouredPecanNutsImg from "@/assets/flavoured-pecan-nuts.jpg";
+import vanillaMacadamiaNutsImg from "@/assets/vanilla-macadamia-nuts.jpg";
+import panShotsPouchImg from "@/assets/pan-shots-pouch.jpg";
+import panShotsBottleImg from "@/assets/pan-shots-bottle.jpg";
+import jamunShotsImg from "@/assets/jamun-shots.jpg";
 
-export type ProductCategory = "puffs" | "sweets" | "sticks" | "cookies" | "accessories" | "hampers";
+export type ProductCategory =
+  | "puffs"
+  | "sweets"
+  | "sticks"
+  | "cookies"
+  | "nuts"
+  | "shots"
+  | "accessories"
+  | "hampers";
 
 export type CatalogProduct = {
   slug: string;
@@ -39,6 +58,8 @@ export type CatalogProduct = {
   isHamper?: boolean;
   isSoldOut?: boolean;
   stock?: number;
+  netWeight?: string;
+  weightVariants?: WeightVariant[];
 };
 
 export const CATALOG: Record<string, CatalogProduct> = {
@@ -195,6 +216,61 @@ export const CATALOG: Record<string, CatalogProduct> = {
     category: "accessories",
     stock: 100,
   },
+  "almonds": {
+    slug: "almonds",
+    name: "Almonds",
+    tagline: "Simple pleasures. Extraordinary crunch. • The Daily Crunch",
+    image: almondsImg,
+    price: 320,
+    category: "nuts",
+    stock: 50,
+    netWeight: "200 g",
+    weightVariants: buildWeightVariantsFromRate(1600),
+  },
+  "flavoured-pecan-nuts": {
+    slug: "flavoured-pecan-nuts",
+    name: "Flavoured Pecan Nuts",
+    tagline: "A little indulgence. Every day. • The Daily Crunch",
+    image: flavouredPecanNutsImg,
+    price: 480,
+    category: "nuts",
+    stock: 50,
+    netWeight: "200 g",
+    weightVariants: buildWeightVariantsFromRate(2400),
+  },
+  "vanilla-macadamia-nuts": {
+    slug: "vanilla-macadamia-nuts",
+    name: "Vanilla Macadamia Nuts",
+    tagline: "A little indulgence. Every day. • The Daily Crunch",
+    image: vanillaMacadamiaNutsImg,
+    price: 520,
+    category: "nuts",
+    stock: 50,
+    netWeight: "200 g",
+    weightVariants: buildWeightVariantsFromRate(2600),
+  },
+  "pan-shots": {
+    slug: "pan-shots",
+    name: "Pan Shots",
+    tagline: "Refreshing Paan Indulgence • The After-Dinner Edit",
+    image: panShotsBottleImg,
+    price: 120,
+    category: "shots",
+    stock: 50,
+    netWeight: "100 g",
+    weightVariants: buildWeightVariantsFromRate(1200),
+  },
+  "jamun-shots": {
+    slug: "jamun-shots",
+    name: "Jamun Shots",
+    tagline: "A little drama in every bite • The After-Dinner Edit",
+    image: jamunShotsImg,
+    price: 140,
+    category: "shots",
+    stock: 50,
+    netWeight: "100 g",
+    weightVariants: buildWeightVariantsFromRate(1400),
+  },
   "hamper-classic": {
     slug: "hamper-classic",
     name: "Classic Gift Box",
@@ -275,6 +351,12 @@ export function getProductPrice(slug: string): number {
 
 export function variantPrice(variant: Variant, productSlug: string): number {
   if (variant === "free") return 0;
+  const weightMatch = /^wt_(\d+)g$/i.exec(variant.trim());
+  if (weightMatch) {
+    const grams = Number(weightMatch[1]);
+    const match = CATALOG[productSlug]?.weightVariants?.find((w) => w.grams === grams);
+    if (match && match.price > 0) return match.price;
+  }
   const basePrice = getProductPrice(productSlug);
   if (variant === "single") return basePrice;
   
@@ -289,6 +371,8 @@ export function variantPrice(variant: Variant, productSlug: string): number {
 }
 
 export function variantLabel(variant: Variant): string {
+  const formattedWeight = formatWeightVariantKey(variant);
+  if (formattedWeight) return formattedWeight;
   if (variant.startsWith("custom")) return "Custom Hamper";
   if (CATALOG[variant]?.isHamper) return "Hamper";
   return VARIANT_META[variant]?.label ?? "Hamper";
@@ -312,6 +396,11 @@ export const DEFAULT_PRODUCT_IMAGES: Record<string, string[]> = {
   "nachni-jaggery-cookies": [nachniJaggeryCookies],
   "oats-sticks": [oatsSticks],
   "fomo-steel-bottle": [fomoBottle],
+  "almonds": [almondsImg],
+  "flavoured-pecan-nuts": [flavouredPecanNutsImg],
+  "vanilla-macadamia-nuts": [vanillaMacadamiaNutsImg],
+  "pan-shots": [panShotsBottleImg, panShotsPouchImg],
+  "jamun-shots": [jamunShotsImg],
   "hamper-classic": [hamperClassic],
   "hamper-fitness": [hamperFitness],
   "hamper-party": [hamperParty],

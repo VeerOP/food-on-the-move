@@ -102,6 +102,8 @@ const CATEGORY_LABELS: Record<string, string> = {
   puffs: "Roasted Puffs",
   cookies: "Cookies",
   sticks: "Crunchy Sticks",
+  nuts: "Daily Crunch (Nuts)",
+  shots: "After-Dinner Shots",
   sweets: "Sweets & Baklava",
   accessories: "Accessories",
   hampers: "Gift Hampers",
@@ -465,6 +467,7 @@ export default function AdminPage() {
       benefits: dyn?.benefits || [],
       net_weight: dyn?.net_weight,
       shelf_life: dyn?.shelf_life,
+      weight_variants: dyn?.weight_variants,
     };
     setSelectedProductForSkuModal(fullProd);
     setIsSkuModalOpen(true);
@@ -1268,6 +1271,18 @@ export default function AdminPage() {
                             </div>
 
                             <p className="text-xs text-muted-foreground">{product.tagline}</p>
+                            {product.raw?.weight_variants && product.raw.weight_variants.length > 0 && (
+                              <div className="flex flex-wrap gap-1 pt-1">
+                                {product.raw.weight_variants.map((wv: { grams: number; label: string; price: number }) => (
+                                  <span
+                                    key={wv.grams}
+                                    className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-muted/70 text-foreground border border-border/60"
+                                  >
+                                    {wv.label}: ₹{wv.price}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
 
                             <div className="flex items-center gap-2.5 text-xs pt-1.5 flex-wrap">
                               {/* Manage Pictures Button */}

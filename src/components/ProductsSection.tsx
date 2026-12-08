@@ -7,12 +7,13 @@ import { CATALOG, CatalogProduct } from "@/lib/catalog";
 import { useProducts } from "@/lib/products";
 import { ProductCardSnackible } from "@/components/ProductCardSnackible";
 
-type TabId = "bestsellers" | "puffs" | "cookies_sticks" | "all";
+type TabId = "bestsellers" | "puffs" | "cookies_sticks" | "nuts_shots" | "all";
 
 const TABS: { id: TabId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: "bestsellers", label: "Bestsellers", icon: Flame },
   { id: "puffs", label: "Roasted Puffs", icon: Sparkles },
   { id: "cookies_sticks", label: "Cookies & Sticks", icon: Cookie },
+  { id: "nuts_shots", label: "Nuts & Shots", icon: UtensilsCrossed },
   { id: "all", label: "All Snacks", icon: UtensilsCrossed },
 ];
 
@@ -37,6 +38,8 @@ export function ProductsSection() {
           isHamper: p.is_hamper,
           isSoldOut: p.is_sold_out || p.available_stock <= 0,
           stock: p.available_stock,
+          netWeight: p.net_weight,
+          weightVariants: p.weight_variants,
         }))
     : Object.values(CATALOG).filter((p) => !p.isHamper && p.slug !== "fomo-steel-bottle");
 
@@ -67,6 +70,8 @@ export function ProductsSection() {
         return allList.filter((p) => p.category === "puffs");
       case "cookies_sticks":
         return allList.filter((p) => p.category === "cookies" || p.category === "sticks");
+      case "nuts_shots":
+        return allList.filter((p) => p.category === "nuts" || p.category === "shots");
       case "all":
       default:
         return allList;

@@ -1,13 +1,15 @@
-import React, { useState, memo } from "react";
+import React, { useState, useMemo, memo } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Star, ShoppingCart, Tag, Gift } from "lucide-react";
-import { CatalogProduct } from "@/lib/catalog";
+import { CatalogProduct, CATALOG } from "@/lib/catalog";
 import { useInventory } from "@/lib/inventory";
 import { useCart } from "@/hooks/use-cart";
 import { CartCounter } from "@/components/CartCounter";
 import { Button } from "@/components/ui/button";
 import { useProductStats } from "@/lib/reviews";
 import { useHamperDraft } from "@/lib/hamperDraft";
+import { parseWeightToGrams, weightVariantKey, getUnitRates } from "@/lib/weights";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
 interface ProductCardSnackibleProps {
@@ -28,9 +30,38 @@ export const ProductCardSnackible = memo(function ProductCardSnackible({
   const [isAdding, setIsAdding] = useState(false);
   const stats = useProductStats(product.slug);
 
+  const weightVariants = useMemo(
+    () => product.weightVariants || CATALOG[product.slug]?.weightVariants || [],
+    [product.weightVariants, product.slug]
+  );
+  const defaultGrams = useMemo(() => {
+    if (weightVariants.length === 0) return null;
+    const targetGrams = parseWeightToGrams(product.netWeight || CATALOG[product.slug]?.netWeight);
+    const match = targetGrams ? weightVariants.find((w) => w.grams === targetGrams) : null;
+    return match ? match.grams : weightVariants[0].grams;
+  }, [weightVariants, product.netWeight, product.slug]);
+
+  const [selectedGrams, setSelectedGrams] = useState<number | null>(defaultGrams);
+  const activeWeightVariant = useMemo(() => {
+    if (weightVariants.length === 0) return null;
+    return weightVariants.find((w) => w.grams === selectedGrams) || weightVariants[0];
+  }, [weightVariants, selectedGrams]);
+
   const soldOut = isSoldOut(product.slug);
-  const currentPrice = getMRP ? getMRP(product.slug) : product.price;
-  const currentQtyInCart = getItemQuantity(product.slug, "single");
+  const basePrice = getMRP ? getMRP(product.slug) : product.price;
+  const currentPrice = activeWeightVariant ? activeWeightVariant.price : basePrice;
+  const activeVariantKey = activeWeightVariant
+    ? weightVariantKey(activeWeightVariant.grams)
+    : "single";
+  const unitRates = useMemo(
+    () =>
+      activeWeightVariant
+        ? getUnitRates(weightVariants, basePrice, product.netWeight)
+        : null,
+    [activeWeightVariant, weightVariants, basePrice, product.netWeight]
+  );
+
+  const currentQtyInCart = getItemQuantity(product.slug, activeVariantKey);
   const displayImage = (getMainImage ? getMainImage(product.slug) : null) || product.image;
   const isHamperItem = Boolean(product.isHamper || product.category === "hampers");
   const qtyInHamper = hamperDraft[product.slug] || 0;
@@ -55,7 +86,11 @@ export const ProductCardSnackible = memo(function ProductCardSnackible({
 
     setIsAdding(true);
     try {
-      await addToCart(product.slug, { qty: 1, variant: "single" });
+      await addToCart(product.slug, {
+        qty: 1,
+        variant: activeVariantKey,
+        ...(activeWeightVariant ? { priceOverride: activeWeightVariant.price } : {}),
+      });
     } finally {
       setIsAdding(false);
     }
@@ -134,11 +169,55 @@ export const ProductCardSnackible = memo(function ProductCardSnackible({
             </div>
           </div>
 
+          {/* Weight Selector (if product uses kg / g variants) */}
+          {weightVariants.length > 0 && activeWeightVariant && (
+            <div
+              className="flex flex-wrap items-center gap-1 mt-1 mb-2"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+            >
+              {weightVariants.map((wv) => {
+                const isSelected = wv.grams === activeWeightVariant.grams;
+                return (
+                  <button
+                    key={wv.grams}
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setSelectedGrams(wv.grams);
+                    }}
+                    className={cn(
+                      "px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors cursor-pointer",
+                      isSelected
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-background border-border/70 text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    {wv.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Price Row */}
-          <div className="mt-1 mb-3 flex items-baseline gap-2">
+          <div className="mt-1 mb-3 flex items-baseline justify-between gap-2 flex-wrap">
             <span className="text-base sm:text-lg font-extrabold text-foreground font-display">
               ₹ {currentPrice}
+              {activeWeightVariant && (
+                <span className="text-[11px] font-semibold text-muted-foreground ml-1">
+                  / {activeWeightVariant.label}
+                </span>
+              )}
             </span>
+            {unitRates && unitRates.perGram > 0 && (
+              <span className="text-[10px] font-medium text-muted-foreground">
+                ₹{unitRates.perGram.toFixed(2)}/g
+              </span>
+            )}
           </div>
         </div>
       </Link>
@@ -169,7 +248,7 @@ export const ProductCardSnackible = memo(function ProductCardSnackible({
           <div className="w-full flex items-center justify-center">
             <CartCounter
               slug={product.slug}
-              variant="single"
+              variant={activeVariantKey}
               size="md"
               className="w-full justify-between h-9 sm:h-10"
             />

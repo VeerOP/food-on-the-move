@@ -37,6 +37,13 @@ import { Product, ProductNutritionFact } from "@/lib/products";
 import { uploadProductImage } from "@/lib/inventory";
 import { ProductCategory } from "@/lib/catalog";
 import { extractNutritionFromImage } from "@/lib/nutritionOcr";
+import {
+  WeightVariant,
+  buildWeightVariantsFromRate,
+  formatWeightLabel,
+  getUnitRates,
+  parseWeightToGrams,
+} from "@/lib/weights";
 
 interface SkuModalProps {
   isOpen: boolean;
@@ -49,6 +56,8 @@ const CATEGORY_OPTIONS: { value: ProductCategory; label: string }[] = [
   { value: "puffs", label: "Roasted Puffs" },
   { value: "cookies", label: "Cookies" },
   { value: "sticks", label: "Crunchy Sticks" },
+  { value: "nuts", label: "Daily Crunch (Nuts)" },
+  { value: "shots", label: "After-Dinner Shots" },
   { value: "sweets", label: "Sweets & Baklava" },
   { value: "accessories", label: "Accessories" },
   { value: "hampers", label: "Gift Hampers" },
@@ -82,6 +91,15 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
   const [netWeight, setNetWeight] = useState("70g Pack");
   const [shelfLife, setShelfLife] = useState("6 Months");
   const [isActive, setIsActive] = useState(true);
+
+  // Weight-based (kg / g) pricing state
+  const [useWeightPricing, setUseWeightPricing] = useState(false);
+  const [weightVariants, setWeightVariants] = useState<WeightVariant[]>([]);
+  const [ratePerKgInput, setRatePerKgInput] = useState("1600");
+  const [ratePer100gInput, setRatePer100gInput] = useState("160");
+  const [customWtAmount, setCustomWtAmount] = useState("250");
+  const [customWtUnit, setCustomWtUnit] = useState<"g" | "kg">("g");
+  const [customWtPrice, setCustomWtPrice] = useState("");
 
   // Images state
   const [images, setImages] = useState<string[]>([]);
@@ -165,6 +183,22 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
       setShelfLife(product.shelf_life || "6 Months");
       setIsActive(product.is_active !== false);
 
+      const hasWeights = Array.isArray(product.weight_variants) && product.weight_variants.length > 0;
+      setUseWeightPricing(hasWeights);
+      if (hasWeights && product.weight_variants) {
+        const sorted = [...product.weight_variants].sort((a, b) => a.grams - b.grams);
+        setWeightVariants(sorted);
+        const rates = getUnitRates(sorted, product.price, product.net_weight);
+        setRatePerKgInput(String(rates.perKg || 1600));
+        setRatePer100gInput(String(Math.round((rates.perKg || 1600) / 10)));
+      } else {
+        setWeightVariants([]);
+        const baseGrams = parseWeightToGrams(product.net_weight) || 200;
+        const perKg = product.price > 0 ? Math.round((product.price / baseGrams) * 1000) : 1600;
+        setRatePerKgInput(String(perKg));
+        setRatePer100gInput(String(Math.round(perKg / 10)));
+      }
+
       const existingImages = product.images && product.images.length > 0
         ? product.images
         : product.image
@@ -196,6 +230,10 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
       setNetWeight("70g Pack");
       setShelfLife("6 Months");
       setIsActive(true);
+      setUseWeightPricing(false);
+      setWeightVariants([]);
+      setRatePerKgInput("1600");
+      setRatePer100gInput("160");
       setImages([]);
       setMainIngredientsText("Corn Grits, Rice Grits, Rice Bran Oil, Spices");
       setFullIngredients("High grade corn grits, rice grits, edible vegetable oil (rice bran), natural spices and condiments.");
@@ -485,6 +523,9 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
       is_active: isActive,
       net_weight: netWeight.trim(),
       shelf_life: shelfLife.trim(),
+      weight_variants: useWeightPricing
+        ? [...weightVariants].filter((w) => w.grams > 0 && w.price > 0).sort((a, b) => a.grams - b.grams)
+        : [],
       image: images[0] || "",
       images: images,
       main_ingredients: mainIngredients,
@@ -789,6 +830,230 @@ export function SkuModal({ isOpen, onClose, product, onSave }: SkuModalProps) {
                     </div>
                     <Switch checked={isActive} onCheckedChange={setIsActive} />
                   </div>
+                </div>
+
+                {/* Weight-Based Pricing (kg / g) */}
+                <div className="p-4 rounded-2xl border border-primary/25 bg-primary/5 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold text-foreground">
+                        Weight-Based Pricing (kg / g Options)
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Set rate per kg or per 100g to auto-price 100g, 200g, 500g &amp; 1kg packs, or edit each weight price individually.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={useWeightPricing}
+                      onCheckedChange={(checked) => {
+                        setUseWeightPricing(checked);
+                        if (checked && weightVariants.length === 0) {
+                          const rate = Math.max(1, Number(ratePerKgInput) || 1600);
+                          const generated = buildWeightVariantsFromRate(rate);
+                          setWeightVariants(generated);
+                          const baseG = parseWeightToGrams(netWeight);
+                          const baseMatch = baseG ? generated.find((g) => g.grams === baseG) : generated[1];
+                          if (baseMatch) setPrice(String(baseMatch.price));
+                        }
+                      }}
+                    />
+                  </div>
+
+                  {useWeightPricing && (
+                    <div className="space-y-4 pt-2 border-t border-primary/15">
+                      {/* Rate Calculator Inputs */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-semibold text-foreground block">
+                            Price per 1 kg (₹ / kg)
+                          </label>
+                          <Input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={ratePerKgInput}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setRatePerKgInput(val);
+                              const num = Number(val);
+                              if (Number.isFinite(num) && num > 0) {
+                                setRatePer100gInput(String(Math.round((num / 10) * 100) / 100));
+                                const existingGrams =
+                                  weightVariants.length > 0
+                                    ? weightVariants.map((w) => w.grams)
+                                    : [100, 200, 500, 1000];
+                                const next = buildWeightVariantsFromRate(num, existingGrams);
+                                setWeightVariants(next);
+                                const baseG = parseWeightToGrams(netWeight);
+                                const match = (baseG && next.find((w) => w.grams === baseG)) || next[0];
+                                if (match) setPrice(String(match.price));
+                              }
+                            }}
+                            placeholder="1600"
+                            className="bg-background rounded-xl h-9 font-mono text-xs"
+                          />
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-semibold text-foreground block">
+                            Price per 100g (₹ / 100g) — equals ₹{(Number(ratePerKgInput || 0) / 1000).toFixed(2)}/g
+                          </label>
+                          <Input
+                            type="number"
+                            min="1"
+                            step="1"
+                            value={ratePer100gInput}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setRatePer100gInput(val);
+                              const num100g = Number(val);
+                              if (Number.isFinite(num100g) && num100g > 0) {
+                                const perKg = Math.round(num100g * 10);
+                                setRatePerKgInput(String(perKg));
+                                const existingGrams =
+                                  weightVariants.length > 0
+                                    ? weightVariants.map((w) => w.grams)
+                                    : [100, 200, 500, 1000];
+                                const next = buildWeightVariantsFromRate(perKg, existingGrams);
+                                setWeightVariants(next);
+                                const baseG = parseWeightToGrams(netWeight);
+                                const match = (baseG && next.find((w) => w.grams === baseG)) || next[0];
+                                if (match) setPrice(String(match.price));
+                              }
+                            }}
+                            placeholder="160"
+                            className="bg-background rounded-xl h-9 font-mono text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Pack Sizes Table */}
+                      <div className="space-y-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground block">
+                          Pack Weight Options &amp; Prices
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {weightVariants.map((wv) => (
+                            <div
+                              key={wv.grams}
+                              className="flex items-center justify-between gap-2 bg-background border border-border/70 rounded-xl px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <span className="font-bold text-xs text-foreground block">
+                                  {wv.label}
+                                </span>
+                                <span className="text-[10px] text-muted-foreground">
+                                  ₹{(wv.price / wv.grams).toFixed(2)}/g
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs text-muted-foreground font-semibold">₹</span>
+                                <Input
+                                  type="number"
+                                  min="1"
+                                  step="1"
+                                  value={wv.price}
+                                  onChange={(e) => {
+                                    const pVal = Math.max(1, Number(e.target.value) || 0);
+                                    const next = weightVariants.map((item) =>
+                                      item.grams === wv.grams ? { ...item, price: pVal } : item
+                                    );
+                                    setWeightVariants(next);
+                                    const baseG = parseWeightToGrams(netWeight);
+                                    if (baseG === wv.grams && pVal > 0) {
+                                      setPrice(String(pVal));
+                                    }
+                                  }}
+                                  className="w-20 h-8 rounded-lg font-mono text-xs text-right bg-card"
+                                />
+                                {weightVariants.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setWeightVariants((prev) =>
+                                        prev.filter((item) => item.grams !== wv.grams)
+                                      )
+                                    }
+                                    className="p-1 text-muted-foreground hover:text-destructive cursor-pointer"
+                                    title="Remove weight option"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Add Custom Weight Row */}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Input
+                          type="number"
+                          min="1"
+                          placeholder="250"
+                          value={customWtAmount}
+                          onChange={(e) => setCustomWtAmount(e.target.value)}
+                          className="w-20 h-8 rounded-lg text-xs font-mono bg-background"
+                        />
+                        <select
+                          value={customWtUnit}
+                          onChange={(e) => setCustomWtUnit(e.target.value as "g" | "kg")}
+                          className="h-8 rounded-lg border border-border bg-background px-2 text-xs font-semibold"
+                        >
+                          <option value="g">g</option>
+                          <option value="kg">kg</option>
+                        </select>
+                        <Input
+                          type="number"
+                          min="1"
+                          placeholder={`Auto ₹${Math.round(
+                            ((Number(ratePerKgInput) || 1600) *
+                              (customWtUnit === "kg"
+                                ? (Number(customWtAmount) || 1) * 1000
+                                : Number(customWtAmount) || 250)) /
+                              1000
+                          )}`}
+                          value={customWtPrice}
+                          onChange={(e) => setCustomWtPrice(e.target.value)}
+                          className="w-28 h-8 rounded-lg text-xs font-mono bg-background"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            const amt = Number(customWtAmount);
+                            if (!Number.isFinite(amt) || amt <= 0) {
+                              toast.error("Enter a valid weight amount");
+                              return;
+                            }
+                            const grams = customWtUnit === "kg" ? Math.round(amt * 1000) : Math.round(amt);
+                            const autoPrice = Math.max(
+                              1,
+                              Math.round(((Number(ratePerKgInput) || 1600) * grams) / 1000)
+                            );
+                            const chosenPrice =
+                              customWtPrice && Number(customWtPrice) > 0
+                                ? Math.round(Number(customWtPrice))
+                                : autoPrice;
+                            const label = formatWeightLabel(grams);
+                            setWeightVariants((prev) => {
+                              const filtered = prev.filter((item) => item.grams !== grams);
+                              return [...filtered, { label, grams, price: chosenPrice }].sort(
+                                (a, b) => a.grams - b.grams
+                              );
+                            });
+                            setCustomWtPrice("");
+                            toast.success(`Added ${label} (₹${chosenPrice})`);
+                          }}
+                          className="h-8 rounded-lg text-xs font-semibold gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Add Pack Size
+                        </Button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

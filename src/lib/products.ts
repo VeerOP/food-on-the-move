@@ -28,7 +28,18 @@ import milletBaklava from "@/assets/millet-baklava.webp";
 import doubleChocolateCookies from "@/assets/double-chocolate-cookies.webp";
 import nachniJaggeryCookies from "@/assets/nachni-jaggery-cookies.webp";
 import oatsSticks from "@/assets/oats-sticks.webp";
+import almondsImg from "@/assets/almonds.jpg";
+import flavouredPecanNutsImg from "@/assets/flavoured-pecan-nuts.jpg";
+import vanillaMacadamiaNutsImg from "@/assets/vanilla-macadamia-nuts.jpg";
+import panShotsPouchImg from "@/assets/pan-shots-pouch.jpg";
+import panShotsBottleImg from "@/assets/pan-shots-bottle.jpg";
+import jamunShotsImg from "@/assets/jamun-shots.jpg";
 import { GIFTING_EDIT_HAMPERS } from "@/lib/hampers";
+import {
+  WeightVariant,
+  buildWeightVariantsFromRate,
+  buildWeightVariantsFromBase,
+} from "@/lib/weights";
 
 export type ProductNutritionFact = {
   nutrient: string;
@@ -60,6 +71,7 @@ export type Product = {
   benefits: string[];
   net_weight?: string;
   shelf_life?: string;
+  weight_variants?: WeightVariant[];
   created_at?: string;
   updated_at?: string;
 };
@@ -487,6 +499,139 @@ export const DEFAULT_PRODUCTS: Product[] = [
     is_active: true,
   },
   {
+    slug: "almonds",
+    name: "Almonds",
+    tagline: "Simple pleasures. Extraordinary crunch.",
+    description: "Hand-selected crunchy whole California almonds in resealable freshness pouches. Priced at ₹1.60/g (₹1,600/kg) — available in 100g, 200g, 500g, and 1kg packs.",
+    price: 320,
+    category: "nuts",
+    image: almondsImg,
+    images: [almondsImg],
+    initial_stock: 50,
+    sold_stock: 0,
+    available_stock: 50,
+    main_ingredients: ["100% Premium Whole Almonds"],
+    full_ingredients: "Selected whole almonds (100%). Naturally cholesterol-free, rich in vitamin E, protein, and dietary fibre. Packed by Seven Chakras India.",
+    features: ["The Daily Crunch", "100% Vegetarian", "No Preservatives", "Zero Cholesterol"],
+    nutrition_facts: [
+      { nutrient: "Energy", per100g: "579 Kcal", dailyValue: "29.0%" },
+      { nutrient: "Protein", per100g: "21.2 g", dailyValue: "-" },
+      { nutrient: "Carbohydrates", per100g: "21.6 g", dailyValue: "-" },
+      { nutrient: "Fat", per100g: "49.9 g", dailyValue: "74.5%" },
+      { nutrient: "Dietary Fibre", per100g: "12.5 g", dailyValue: "-" },
+    ],
+    benefits: ["Rich in vitamin E & antioxidants", "Healthy plant protein", "Zero preservatives"],
+    net_weight: "200 g",
+    shelf_life: "6 Months",
+    weight_variants: buildWeightVariantsFromRate(1600),
+    is_active: true,
+  },
+  {
+    slug: "flavoured-pecan-nuts",
+    name: "Flavoured Pecan Nuts",
+    tagline: "A little indulgence. Every day.",
+    description: "Buttery, roasted pecan nuts delicately seasoned for gourmet everyday snacking. Choose your preferred pack size in grams or kilograms.",
+    price: 480,
+    category: "nuts",
+    image: flavouredPecanNutsImg,
+    images: [flavouredPecanNutsImg],
+    initial_stock: 50,
+    sold_stock: 0,
+    available_stock: 50,
+    main_ingredients: ["Premium Pecan Nuts", "Natural Seasoning"],
+    full_ingredients: "Selected Pecan Nuts, Natural Seasoning & Spices, Salt. Allergen info: Contains Tree Nuts. Packed by Seven Chakras India.",
+    features: ["The Daily Crunch", "100% Vegetarian", "Rich in Antioxidants", "Small-Batch Roasted"],
+    nutrition_facts: [
+      { nutrient: "Energy", per100g: "691 Kcal", dailyValue: "34.6%" },
+      { nutrient: "Protein", per100g: "9.2 g", dailyValue: "-" },
+      { nutrient: "Carbohydrates", per100g: "13.9 g", dailyValue: "-" },
+      { nutrient: "Fat", per100g: "72.0 g", dailyValue: "107.5%" },
+      { nutrient: "Dietary Fibre", per100g: "9.6 g", dailyValue: "-" },
+    ],
+    benefits: ["Heart-healthy fats", "Buttery gourmet crunch", "Resealable pouch"],
+    net_weight: "200 g",
+    shelf_life: "6 Months",
+    weight_variants: buildWeightVariantsFromRate(2400),
+    is_active: true,
+  },
+  {
+    slug: "vanilla-macadamia-nuts",
+    name: "Vanilla Macadamia Nuts",
+    tagline: "A little indulgence. Every day. (Key Included)",
+    description: "Signature shell-slotted macadamia nuts infused with fragrant natural vanilla, complete with shell-opener key included in every pouch.",
+    price: 520,
+    category: "nuts",
+    image: vanillaMacadamiaNutsImg,
+    images: [vanillaMacadamiaNutsImg],
+    initial_stock: 50,
+    sold_stock: 0,
+    available_stock: 50,
+    main_ingredients: ["Whole Macadamia Nuts", "Natural Vanilla Infusion"],
+    full_ingredients: "Whole Slotted Macadamia Nuts, Natural Vanilla Flavouring, Cane Sugar Hint, Salt. Includes stainless nut-opening key. Allergen info: Contains Tree Nuts.",
+    features: ["Key Included", "The Daily Crunch", "100% Vegetarian", "Natural Vanilla Aroma"],
+    nutrition_facts: [
+      { nutrient: "Energy", per100g: "718 Kcal", dailyValue: "35.9%" },
+      { nutrient: "Protein", per100g: "7.9 g", dailyValue: "-" },
+      { nutrient: "Carbohydrates", per100g: "13.8 g", dailyValue: "-" },
+      { nutrient: "Fat", per100g: "75.8 g", dailyValue: "113.1%" },
+    ],
+    benefits: ["Creamy macadamia texture", "Easy-crack key included", "Aromatic vanilla finish"],
+    net_weight: "200 g",
+    shelf_life: "6 Months",
+    weight_variants: buildWeightVariantsFromRate(2600),
+    is_active: true,
+  },
+  {
+    slug: "pan-shots",
+    name: "Pan Shots",
+    tagline: "A little indulgence. Every day. • Refreshing Paan Flavour",
+    description: "Classic Indian after-dinner paan-flavoured shots bursting with cool mint, gulkand, fennel, and sweet aromatic spices. Available in 100g glass jars, 200g pouches, and 500g / 1kg family packs.",
+    price: 120,
+    category: "shots",
+    image: panShotsBottleImg,
+    images: [panShotsBottleImg, panShotsPouchImg],
+    initial_stock: 50,
+    sold_stock: 0,
+    available_stock: 50,
+    main_ingredients: ["Betel Leaf Extract", "Gulkand", "Fennel Seeds", "Cardamom", "Mint"],
+    full_ingredients: "Sugar, Fennel Seeds, Betel Leaf (Paan) Extract, Gulkand (Rose Petal Preserve), Cardamom, Menthol, Natural & Nature Identical Paan Flavouring.",
+    features: ["The After-Dinner Edit", "100% Vegetarian", "Refreshing Digestive", "Jar & Pouch Packs"],
+    nutrition_facts: [
+      { nutrient: "Net Weight", per100g: "100 g / 200 g", dailyValue: "-" },
+      { nutrient: "Category", per100g: "Mouth Freshener", dailyValue: "-" },
+    ],
+    benefits: ["Instant post-meal refreshment", "Authentic gulkand & fennel blend", "Airtight packaging"],
+    net_weight: "100 g",
+    shelf_life: "9 Months",
+    weight_variants: buildWeightVariantsFromRate(1200),
+    is_active: true,
+  },
+  {
+    slug: "jamun-shots",
+    name: "Jamun Shots",
+    tagline: "A little drama in every bite • The After-Dinner Edit",
+    description: "Tangy-sweet Jamun Shots dusted with zesty Indian spices for a bold post-meal treat. Available in 100g jar, 200g, 500g, and 1kg packs.",
+    price: 140,
+    category: "shots",
+    image: jamunShotsImg,
+    images: [jamunShotsImg],
+    initial_stock: 50,
+    sold_stock: 0,
+    available_stock: 50,
+    main_ingredients: ["Real Jamun Extract", "Rock Salt", "Aromatic Spices"],
+    full_ingredients: "Jamun Pulp & Extract, Sugar, Black Salt, Cumin, Chaat Spice Blend, Natural Flavouring Substances.",
+    features: ["The After-Dinner Edit", "100% Vegetarian", "Tangy & Refreshing", "Multiple Pack Weights"],
+    nutrition_facts: [
+      { nutrient: "Net Weight", per100g: "100 g", dailyValue: "-" },
+      { nutrient: "Category", per100g: "Digestive Shots", dailyValue: "-" },
+    ],
+    benefits: ["Tangy real jamun flavour", "Post-dinner digestive treat", "Travel-friendly bottle"],
+    net_weight: "100 g",
+    shelf_life: "9 Months",
+    weight_variants: buildWeightVariantsFromRate(1400),
+    is_active: true,
+  },
+  {
     slug: "hamper-classic",
     name: "Classic Gift Box",
     tagline: "Perfect for Gifting",
@@ -590,6 +735,32 @@ export const DEFAULT_PRODUCTS: Product[] = [
 
 const LOCAL_PRODUCTS_KEY = "fomo_products_cache_v2";
 const LOCAL_DELETED_KEY = "fomo_deleted_slugs_v2";
+const LOCAL_WEIGHT_VARIANTS_KEY = "fomo_weight_variants_v1";
+
+function loadLocalWeightVariants(): Record<string, WeightVariant[]> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(LOCAL_WEIGHT_VARIANTS_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveLocalWeightVariant(slug: string, variants?: WeightVariant[]) {
+  if (typeof window === "undefined") return;
+  try {
+    const map = loadLocalWeightVariants();
+    if (variants && variants.length > 0) {
+      map[slug] = variants;
+    } else {
+      delete map[slug];
+    }
+    localStorage.setItem(LOCAL_WEIGHT_VARIANTS_KEY, JSON.stringify(map));
+  } catch (e) {
+    console.warn("Failed to persist weight variants cache:", e);
+  }
+}
 
 // In-memory state (all products including inactive for Admin, active-only for public storefront)
 let cachedAllProducts: Product[] = loadLocalProducts();
@@ -639,6 +810,10 @@ function loadLocalProducts(): Product[] {
               nutrition_facts: Array.isArray(p.nutrition_facts) ? p.nutrition_facts : existing.nutrition_facts || [],
               benefits: Array.isArray(p.benefits) ? p.benefits : existing.benefits || [],
               images: Array.isArray(p.images) && p.images.length > 0 ? p.images : existing.images || (p.image ? [p.image] : []),
+              weight_variants:
+                Array.isArray(p.weight_variants) && p.weight_variants.length > 0
+                  ? p.weight_variants
+                  : existing.weight_variants,
             } as Product);
           }
         });
@@ -694,6 +869,8 @@ export function syncCatalogWithProducts(products: Product[]) {
       isHamper: Boolean(p.is_hamper),
       isSoldOut: Boolean(p.is_sold_out || p.available_stock <= 0),
       stock: p.available_stock,
+      netWeight: p.net_weight,
+      weightVariants: p.weight_variants,
     };
   });
 }
@@ -800,6 +977,29 @@ export async function fetchProducts(force = false): Promise<Product[]> {
           const resolvedImages = parsedImages.length > 0 ? parsedImages : existing?.images || [];
           const resolvedMainImage = resolvedImages[0] || String(row.main_image || existing?.image || "");
 
+          const localWeightsMap = loadLocalWeightVariants();
+          let resolvedWeightVariants: WeightVariant[] | undefined =
+            Array.isArray(row.weight_variants) && row.weight_variants.length > 0
+              ? row.weight_variants
+              : localWeightsMap[row.slug] || existing?.weight_variants;
+
+          // If admin updated base price or net_weight via Supabase without custom weight_variants column,
+          // keep pack tier prices scaled proportionally from live MRP + base weight
+          if (
+            !Array.isArray(row.weight_variants) &&
+            !localWeightsMap[row.slug] &&
+            resolvedWeightVariants &&
+            resolvedWeightVariants.length > 0 &&
+            existing &&
+            resolvedPrice !== existing.price
+          ) {
+            resolvedWeightVariants = buildWeightVariantsFromBase(
+              resolvedPrice,
+              row.net_weight || existing.net_weight,
+              resolvedWeightVariants.map((w) => w.grams)
+            );
+          }
+
           const productObj: Product = {
             slug: String(row.slug),
             name: String(row.name || existing?.name || row.slug),
@@ -832,6 +1032,7 @@ export async function fetchProducts(force = false): Promise<Product[]> {
               : existing?.benefits || [],
             net_weight: row.net_weight || existing?.net_weight,
             shelf_life: row.shelf_life || existing?.shelf_life,
+            weight_variants: resolvedWeightVariants,
             created_at: row.created_at,
             updated_at: row.updated_at,
           };
@@ -888,6 +1089,20 @@ if (typeof window !== "undefined") {
       const soldStock = detail.fields.sold_stock !== undefined ? Number(detail.fields.sold_stock) : p.sold_stock;
       const availableStock = Math.max(0, initialStock - soldStock);
       const nextImages = Array.isArray(detail.fields.images) ? detail.fields.images : p.images;
+      let nextWeights = p.weight_variants;
+      if (
+        detail.fields.price !== undefined &&
+        p.weight_variants &&
+        p.weight_variants.length > 0 &&
+        Number(detail.fields.price) > 0
+      ) {
+        nextWeights = buildWeightVariantsFromBase(
+          Number(detail.fields.price),
+          detail.fields.net_weight || p.net_weight,
+          p.weight_variants.map((w) => w.grams)
+        );
+        saveLocalWeightVariant(p.slug, nextWeights);
+      }
       return {
         ...p,
         ...detail.fields,
@@ -897,6 +1112,7 @@ if (typeof window !== "undefined") {
         is_sold_out: availableStock <= 0,
         images: nextImages,
         image: detail.fields.main_image || nextImages[0] || p.image,
+        weight_variants: nextWeights,
       };
     });
     recomputeAndNotify();
@@ -969,39 +1185,44 @@ export async function addProduct(
     benefits: Array.isArray(data.benefits) ? data.benefits : [],
     net_weight: data.net_weight || "Standard Pack",
     shelf_life: data.shelf_life || "6 Months",
+    weight_variants: data.weight_variants,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
   };
 
   lastLocalProductWriteAt = Date.now();
+  saveLocalWeightVariant(newProduct.slug, newProduct.weight_variants);
 
   // 1. Insert into Supabase `products` & `product_inventory` in parallel
   try {
-    const [prodRes, invRes] = await Promise.all([
-      supabase.from("products" as any).insert({
-        slug: newProduct.slug,
-        name: newProduct.name,
-        tagline: newProduct.tagline,
-        description: newProduct.description,
-        price: newProduct.price,
-        category: newProduct.category,
-        images: newProduct.images,
-        main_image: newProduct.image,
-        initial_stock: newProduct.initial_stock,
-        sold_stock: 0,
-        moq: newProduct.moq,
-        is_hamper: newProduct.is_hamper,
-        is_sold_out: newProduct.is_sold_out,
-        is_active: newProduct.is_active,
-        is_custom: true,
-        main_ingredients: newProduct.main_ingredients,
-        full_ingredients: newProduct.full_ingredients,
-        features: newProduct.features,
-        nutrition_facts: newProduct.nutrition_facts,
-        benefits: newProduct.benefits,
-        net_weight: newProduct.net_weight,
-        shelf_life: newProduct.shelf_life,
-      }),
+    const insertRow: Record<string, any> = {
+      slug: newProduct.slug,
+      name: newProduct.name,
+      tagline: newProduct.tagline,
+      description: newProduct.description,
+      price: newProduct.price,
+      category: newProduct.category,
+      images: newProduct.images,
+      main_image: newProduct.image,
+      initial_stock: newProduct.initial_stock,
+      sold_stock: 0,
+      moq: newProduct.moq,
+      is_hamper: newProduct.is_hamper,
+      is_sold_out: newProduct.is_sold_out,
+      is_active: newProduct.is_active,
+      is_custom: true,
+      main_ingredients: newProduct.main_ingredients,
+      full_ingredients: newProduct.full_ingredients,
+      features: newProduct.features,
+      nutrition_facts: newProduct.nutrition_facts,
+      benefits: newProduct.benefits,
+      net_weight: newProduct.net_weight,
+      shelf_life: newProduct.shelf_life,
+      ...(newProduct.weight_variants ? { weight_variants: newProduct.weight_variants } : {}),
+    };
+
+    const [prodResInitial, invRes] = await Promise.all([
+      supabase.from("products" as any).insert(insertRow),
       supabase.from("product_inventory" as any).upsert(
         {
           product_slug: newProduct.slug,
@@ -1014,6 +1235,12 @@ export async function addProduct(
         { onConflict: "product_slug" }
       ),
     ]);
+    let prodRes = prodResInitial;
+
+    if (prodRes.error && prodRes.error.message.includes("weight_variants")) {
+      delete insertRow.weight_variants;
+      prodRes = await supabase.from("products" as any).insert(insertRow);
+    }
 
     if (prodRes.error) {
       console.error("Supabase products insert error:", prodRes.error);
@@ -1086,40 +1313,41 @@ export async function updateProduct(
   };
 
   lastLocalProductWriteAt = Date.now();
+  saveLocalWeightVariant(slug, updated.weight_variants);
 
   // 1. Upsert into Supabase `products` & `product_inventory` in parallel
   try {
-    const [prodRes, invRes] = await Promise.all([
+    const upsertRow: Record<string, any> = {
+      slug: updated.slug,
+      name: updated.name,
+      tagline: updated.tagline,
+      description: updated.description,
+      price: updated.price,
+      category: updated.category,
+      images: updated.images,
+      main_image: updated.image,
+      initial_stock: updated.initial_stock,
+      sold_stock: updated.sold_stock,
+      moq: updated.moq,
+      is_hamper: updated.is_hamper,
+      is_sold_out: updated.is_sold_out,
+      is_active: updated.is_active !== false,
+      is_custom: Boolean(updated.is_custom),
+      main_ingredients: updated.main_ingredients,
+      full_ingredients: updated.full_ingredients,
+      features: updated.features,
+      nutrition_facts: updated.nutrition_facts,
+      benefits: updated.benefits,
+      net_weight: updated.net_weight,
+      shelf_life: updated.shelf_life,
+      updated_at: nowIso,
+      ...(updated.weight_variants ? { weight_variants: updated.weight_variants } : {}),
+    };
+
+    const [prodResInitial, invRes] = await Promise.all([
       supabase
         .from("products" as any)
-        .upsert(
-          {
-            slug: updated.slug,
-            name: updated.name,
-            tagline: updated.tagline,
-            description: updated.description,
-            price: updated.price,
-            category: updated.category,
-            images: updated.images,
-            main_image: updated.image,
-            initial_stock: updated.initial_stock,
-            sold_stock: updated.sold_stock,
-            moq: updated.moq,
-            is_hamper: updated.is_hamper,
-            is_sold_out: updated.is_sold_out,
-            is_active: updated.is_active !== false,
-            is_custom: Boolean(updated.is_custom),
-            main_ingredients: updated.main_ingredients,
-            full_ingredients: updated.full_ingredients,
-            features: updated.features,
-            nutrition_facts: updated.nutrition_facts,
-            benefits: updated.benefits,
-            net_weight: updated.net_weight,
-            shelf_life: updated.shelf_life,
-            updated_at: nowIso,
-          },
-          { onConflict: "slug" }
-        ),
+        .upsert(upsertRow, { onConflict: "slug" }),
       supabase.from("product_inventory" as any).upsert(
         {
           product_slug: updated.slug,
@@ -1132,6 +1360,12 @@ export async function updateProduct(
         { onConflict: "product_slug" }
       ),
     ]);
+    let prodRes = prodResInitial;
+
+    if (prodRes.error && prodRes.error.message.includes("weight_variants")) {
+      delete upsertRow.weight_variants;
+      prodRes = await supabase.from("products" as any).upsert(upsertRow, { onConflict: "slug" });
+    }
 
     if (prodRes.error) {
       console.error("Supabase products update error:", prodRes.error);

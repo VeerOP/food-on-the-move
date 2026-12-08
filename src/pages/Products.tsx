@@ -13,6 +13,8 @@ const CATEGORIES: { id: ProductCategory | "all"; label: string }[] = [
   { id: "puffs", label: "Roasted Puffs" },
   { id: "cookies", label: "Cookies" },
   { id: "sticks", label: "Crunchy Sticks" },
+  { id: "nuts", label: "Daily Crunch (Nuts)" },
+  { id: "shots", label: "After-Dinner Shots" },
   { id: "sweets", label: "Sweets & Baklava" },
   { id: "accessories", label: "Accessories" },
   { id: "hampers", label: "Gift Hampers" },
@@ -39,6 +41,8 @@ export default function Products() {
         isHamper: p.is_hamper,
         isSoldOut: p.is_sold_out || p.available_stock <= 0,
         stock: p.available_stock,
+        netWeight: p.net_weight,
+        weightVariants: p.weight_variants,
       }))
     : Object.values(CATALOG);
 

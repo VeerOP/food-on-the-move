@@ -1,5 +1,5 @@
 import { useParams, Link, useNavigate, useLocation } from "react-router-dom";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { motion } from "framer-motion";
 import { ArrowLeft, Leaf, Zap, Heart, Award, CheckCircle, ChevronLeft, ChevronRight, ShoppingCart, Star, Zap as ZapIcon, Gift } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { useInventory } from "@/lib/inventory";
 import { CATALOG } from "@/lib/catalog";
 import { getProductDetails, useProducts } from "@/lib/products";
 import { useHamperDraft } from "@/lib/hamperDraft";
+import { parseWeightToGrams, weightVariantKey, getUnitRates } from "@/lib/weights";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { CartCounter } from "@/components/CartCounter";
@@ -439,8 +440,47 @@ export default function ProductDetail() {
   const [adding, setAdding] = useState(false);
   const reviewStats = useProductStats(slug || "");
 
+  const weightVariants = useMemo(
+    () =>
+      dynamicProduct?.weight_variants ||
+      (slug ? CATALOG[slug]?.weightVariants : undefined) ||
+      [],
+    [dynamicProduct?.weight_variants, slug]
+  );
+
+  const defaultWeightGrams = useMemo(() => {
+    if (weightVariants.length === 0) return null;
+    const parsedBase = parseWeightToGrams(
+      dynamicProduct?.net_weight || (slug ? CATALOG[slug]?.netWeight : undefined)
+    );
+    const match = parsedBase ? weightVariants.find((w) => w.grams === parsedBase) : null;
+    return match ? match.grams : weightVariants[0].grams;
+  }, [weightVariants, dynamicProduct?.net_weight, slug]);
+
+  const [selectedGrams, setSelectedGrams] = useState<number | null>(defaultWeightGrams);
+
+  useEffect(() => {
+    setSelectedGrams(defaultWeightGrams);
+  }, [defaultWeightGrams, slug]);
+
+  const activeWeightVariant = useMemo(() => {
+    if (weightVariants.length === 0) return null;
+    return weightVariants.find((w) => w.grams === selectedGrams) || weightVariants[0];
+  }, [weightVariants, selectedGrams]);
+
   const isCurrentItemSoldOut = slug ? isSoldOut(slug) : false;
-  const currentPrice = slug ? getMRP(slug) : (catalogEntry?.price ?? 0);
+  const basePrice = slug ? getMRP(slug) : (catalogEntry?.price ?? 0);
+  const currentPrice = activeWeightVariant ? activeWeightVariant.price : basePrice;
+  const activeVariantKey = activeWeightVariant
+    ? weightVariantKey(activeWeightVariant.grams)
+    : "single";
+  const unitRates = useMemo(
+    () =>
+      activeWeightVariant
+        ? getUnitRates(weightVariants, basePrice, dynamicProduct?.net_weight)
+        : null,
+    [activeWeightVariant, weightVariants, basePrice, dynamicProduct?.net_weight]
+  );
   const invCustomImgs = slug ? inventory[slug]?.images : null;
   const productImages =
     Array.isArray(invCustomImgs) && invCustomImgs.length > 0
@@ -468,14 +508,22 @@ export default function ProductDetail() {
   const handleAdd = async () => {
     if (!catalogEntry || isCurrentItemSoldOut) return;
     setAdding(true);
-    await addToCart(catalogEntry.slug, { qty: 1, variant: "single" });
+    await addToCart(catalogEntry.slug, {
+      qty: 1,
+      variant: activeVariantKey,
+      ...(activeWeightVariant ? { priceOverride: activeWeightVariant.price } : {}),
+    });
     setAdding(false);
   };
 
   const handleBuyNow = async () => {
     if (!catalogEntry || isCurrentItemSoldOut) return;
     setAdding(true);
-    await addToCart(catalogEntry.slug, { qty: 1, variant: "single" });
+    await addToCart(catalogEntry.slug, {
+      qty: 1,
+      variant: activeVariantKey,
+      ...(activeWeightVariant ? { priceOverride: activeWeightVariant.price } : {}),
+    });
     setAdding(false);
     navigate("/checkout");
   };
@@ -715,6 +763,50 @@ export default function ProductDetail() {
                 ))}
               </div>
 
+              {/* Pack Weight Selector (kg / g) */}
+              {weightVariants.length > 0 && activeWeightVariant && (
+                <div className="mb-6 p-4 rounded-2xl bg-card/80 border border-border/70 space-y-2.5">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                      Select Pack Weight (g / kg)
+                    </span>
+                    {unitRates && unitRates.perKg > 0 && (
+                      <span className="text-xs font-semibold text-primary">
+                        ₹{unitRates.perGram.toFixed(2)}/g • ₹{unitRates.perKg.toLocaleString("en-IN")}/kg
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {weightVariants.map((wv) => {
+                      const isSelected = wv.grams === activeWeightVariant.grams;
+                      return (
+                        <button
+                          key={wv.grams}
+                          type="button"
+                          onClick={() => setSelectedGrams(wv.grams)}
+                          className={cn(
+                            "px-3.5 py-2 rounded-xl border text-left transition-all cursor-pointer",
+                            isSelected
+                              ? "bg-primary text-primary-foreground border-primary shadow-md shadow-primary/20"
+                              : "bg-background border-border hover:border-primary/40 text-foreground"
+                          )}
+                        >
+                          <span className="block text-xs font-bold">{wv.label}</span>
+                          <span
+                            className={cn(
+                              "block text-[11px] font-semibold",
+                              isSelected ? "text-primary-foreground/90" : "text-muted-foreground"
+                            )}
+                          >
+                            ₹{wv.price}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Order Buttons */}
               <motion.div
                 initial={{ opacity: 0, y: 20 }}
@@ -745,11 +837,12 @@ export default function ProductDetail() {
                   ) : (
                     catalogEntry && (
                       <>
-                        {getItemQuantity(catalogEntry.slug) > 0 ? (
+                        {getItemQuantity(catalogEntry.slug, activeVariantKey) > 0 ? (
                           <>
                             <div className="flex items-center">
                               <CartCounter
                                 slug={catalogEntry.slug}
+                                variant={activeVariantKey}
                                 size="lg"
                                 className="w-full sm:w-auto min-w-[160px] justify-between h-11"
                               />
