@@ -217,11 +217,11 @@ function makeCookieSection(requiredQty: number): HamperSectionSpec {
   return {
     id: "cookies",
     kind: "cookies",
-    title: requiredQty === 1 ? "Cookie Jar" : `Cookie Jars (${requiredQty})`,
+    title: requiredQty === 1 ? "Choice of Cookie Jar" : `Choice of Cookie Jars (${requiredQty})`,
     subtitle:
       requiredQty === 1
-        ? "Choose any 1 Cookie Jar flavour (₹340 each)"
-        : `Choose any ${requiredQty} Cookie Jar flavours (mix or match, ₹340 each)`,
+        ? "Required • Select any 1 option"
+        : `Required • Select any ${requiredQty} options (mix or match)`,
     requiredQty,
     mode: "pick",
     defaultSelections:
@@ -235,8 +235,8 @@ function makeMilletSection(): HamperSectionSpec {
   return {
     id: "millet_cookies",
     kind: "millet_cookies",
-    title: "Millet Jaggery Cookie Jar",
-    subtitle: "Choose any 1 Millet Jaggery Cookie flavour (₹340 each)",
+    title: "Choice of Millet Jaggery Cookie Jar",
+    subtitle: "Required • Select any 1 option",
     requiredQty: 1,
     mode: "pick",
     defaultSelections: { "bajra-jaggery-cookies": 1 },
@@ -247,8 +247,8 @@ function makeSticksSection(): HamperSectionSpec {
   return {
     id: "sticks",
     kind: "sticks",
-    title: "Sticks Jar",
-    subtitle: "Choose any 1 Crunchy Sticks flavour (₹340 each)",
+    title: "Choice of Sticks Jar",
+    subtitle: "Required • Select any 1 option",
     requiredQty: 1,
     mode: "pick",
     defaultSelections: { "chocochips-sticks": 1 },
@@ -261,7 +261,7 @@ function makePuffSection(requiredQty: number, mode: "pick" | "all_fixed" = "pick
       id: "puffs",
       kind: "puffs",
       title: "FOMO Puff Packets (All 4 Flavours)",
-      subtitle: "All 4 Food On The Move puff flavours — 1 of each included",
+      subtitle: "Included • 1 packet of each puff flavour",
       requiredQty: 4,
       mode: "all_fixed",
       defaultSelections: {
@@ -275,11 +275,11 @@ function makePuffSection(requiredQty: number, mode: "pick" | "all_fixed" = "pick
   return {
     id: "puffs",
     kind: "puffs",
-    title: requiredQty === 1 ? "FOMO Puff Packet" : `FOMO Puff Packets (${requiredQty})`,
+    title: requiredQty === 1 ? "Choice of FOMO Puff Packet" : `Choice of FOMO Puff Packets (${requiredQty})`,
     subtitle:
       requiredQty === 1
-        ? "Choose any 1 Food On The Move puff flavour (₹60–₹70)"
-        : `Choose any ${requiredQty} Food On The Move puff packets (mix or match)`,
+        ? "Required • Select any 1 option"
+        : `Required • Select any ${requiredQty} options (mix or match)`,
     requiredQty,
     mode: "pick",
     defaultSelections:
@@ -293,8 +293,8 @@ function makeSweetSection(): HamperSectionSpec {
   return {
     id: "sweets",
     kind: "sweets",
-    title: "Kunafa or Baklava (4 Pieces Box)",
-    subtitle: "Choose either 1 box of Kunafa or 1 box of Assorted Baklava (₹250)",
+    title: "Choice of Sweet Treat (4 Pieces Box)",
+    subtitle: "Required • Select Kunafa or Assorted Baklava",
     requiredQty: 1,
     mode: "pick",
     defaultSelections: { kunafa: 1 },
@@ -305,8 +305,8 @@ function makeJuteBagSection(): HamperSectionSpec {
   return {
     id: "jute_bag",
     kind: "jute_bag",
-    title: "Window Jute Bag",
-    subtitle: "1 signature window jute gift bag included in every hamper (₹120 MRP)",
+    title: "Gift Bag Packaging",
+    subtitle: "Included • 1 Window Jute Bag with every hamper",
     requiredQty: 1,
     mode: "included",
     defaultSelections: { "window-jute-bag": 1 },
